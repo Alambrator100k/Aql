@@ -1,7 +1,7 @@
 # قائمة النشر
 
-آخر نسخة على اللينك: **v0.1.1** (متحقق منها)
-النسخة الجاهزة: **v0.2** — المهارات شغالة فورًا من غير موديل
+آخر نسخة على اللينك: **v0.2** (متحقق منها)
+النسخة الجاهزة: **v0.2.1** — إصلاح رد المحرك المش محمّل
 
 ## إزاي النشر بيحصل
 كل ملف ليه issue عنوانه `LIBFILE:<path>:<n>` وجسمه محتوى الملف (من غير سطر أخير — الـworkflow بيلزق من غير ما يضيف).
@@ -13,7 +13,7 @@
 | --- | --- |
 | `assets/router.js` | جديد: راوتر المهارات (دالة نقية بدون DOM) |
 | `assets/app.js` | بيستخدم الراوتر + رد واضح لو المحرك مش محمّل بدل ما يبدأ تحميل من نفسه |
-| `tests/router.test.mjs` | جديد: ١٢ اختبار للراوتر |
+| `tests/router.test.mjs` | ١٩ اختبار للراوتر (توجيه + الرد البديل) |
 | `README.md` | قسم الاختبارات + جدول الميزات (١٤ مهارة، مهارات فورية) |
 | `ROADMAP.md` | سجل v0.2 |
 | `package.json` | الإصدار 0.2.0 |
@@ -24,12 +24,12 @@
 SHA256 (بايتات الملف المحلي؛ الملف على جيت هاب أقل بايت واحد = السطر الأخير)
 de451099adc9ef4d3a64c461b55f1e97c9915a21e9e0596e07d27da73620206f  index.html
 6fd04aa65101fd45c2122fafe9db452304308ad8d3b353a7f0fa3c8e784d7b19  README.md
-8657f1fec36d1d55ebd4cbabcd90172c7f093c75bf1f46c2fa2ae361cc61833b  ROADMAP.md
+bee45b6c1bd3369fdf4b47bddf8fbf78c3beb2f07bf63e3784ee0cabc5cd55f2  ROADMAP.md
 4c17c45f88e531c510249bf5bbbe4c10aa3635243a5bfd03da0333aeb932c99d  SKILLS.md
 40649d44fb3ee46b4824843d3e019581ae4a18fa5fad104097564f138882710b  package.json
-86b966536b6d278a59e249b730f047b5f502b14466b1a806ebea71a329c6258f  router.js
-4725fff04672bfa63a39915cfdfa1036951d92f678a6c111ef9708b826249a7c  app.js
-1419bc2e0681ceca1d5e494f8ee5c89fc4d876606cce6857a6ee4a1fe6a5295b  router.test.mjs
+d919b607fe4c1e8a0bb8d8e4b2e95f99d878d02bbb373b8acd00a1d9db9337d1  router.js
+1ea183f0e1e3a6c456dbbbdb5ecead34591175fded5771d23c3c8eee82a24db7  app.js
+336212cf402537509c0a01a7897029e7c39968f7ae857f52a468ed424625860e  router.test.mjs
 ```
 
 ## درس اتعلمناه
