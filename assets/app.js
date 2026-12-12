@@ -2105,7 +2105,9 @@ async function sendVisionMessage(text, upload) {
   body.innerHTML = mdToHtml(result);
   if (note) body.appendChild(noteEl(note));
   chat.messages.push({role:'assistant',content:result,ts:Date.now(),note});
-  save(); scrollBottom();
+  try { localStorage.setItem(KEY, JSON.stringify(state)); }
+  catch { body.appendChild(noteEl('مساحة الحفظ مش كفاية. الرد ممكن يختفي بعد التحديث.')); }
+  scrollBottom();
 }
 
 function openImageDialog(prompt = '') {
