@@ -64,3 +64,14 @@ test('comparePairs بياخد لحد ٣ وبيتجاهل الغلط', () => {
   assert.equal(picked.length, 3);
   assert.deepEqual(picked.map(p => p.id), ['proxy:a/1', 'proxy:b/2', 'own:k1']);
 });
+
+test('موديل البروكسي بيتعرض من غير بادئة المزود', async () => {
+  const { buildCatalog, splitModel } = await import('../assets/catalog.js');
+  assert.deepEqual(splitModel('groq/openai/gpt-oss-20b'), { provider: 'groq', label: 'openai/gpt-oss-20b' });
+  assert.deepEqual(splitModel('بدون-مزود'), { provider: '', label: 'بدون-مزود' });
+  const cat = buildCatalog({ proxyModels: ['groq/openai/gpt-oss-20b', 'cohere/command-r'] });
+  assert.equal(cat[0].model, 'groq/openai/gpt-oss-20b');
+  assert.equal(cat[0].label, 'openai/gpt-oss-20b');
+  assert.ok(cat[0].sub.includes('groq'));
+  assert.equal(cat[1].label, 'command-r');
+});
