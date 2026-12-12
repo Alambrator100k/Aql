@@ -134,3 +134,15 @@ test('لو المحرك جاهز مفيش رد بديل', () => {
   const r = fallbackReply({ text: 'السلام عليكم', engineKind: 'local', engineReady: true });
   assert.equal(/حمّل المحرك/.test(r), false);
 });
+
+test('المهارات الجديدة بتتوجّه صح', () => {
+  assert.equal(id('20% من 1500'), 'percent');
+  assert.equal(id('800 - 15%'), 'percent');
+  assert.equal(id('bmi 80 180'), 'bmi');
+  assert.equal(id('عمري 2007-11-12'), 'age');
+  assert.equal(id('1200 على 5'), 'split');
+  assert.equal(id('من 1 لـ 100'), 'random');
+  assert.equal(id('اختار أ، ب، ج'), 'random');
+  assert.equal(id('MCMLXXXVII'), 'roman');
+  assert.equal(id('1987'), null, 'الرقم العادي مش روماني');
+});

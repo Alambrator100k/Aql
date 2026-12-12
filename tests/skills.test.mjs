@@ -63,7 +63,7 @@ test('الأرقام العربية بتتحول', () => {
 
 test('كل مهارة ليها عقد كامل', () => {
   const { sk } = makeSkills();
-  assert.equal(sk.list.length, 14);
+  assert.equal(sk.list.length, 20);
   for (const s of sk.list) {
     assert.ok(s.id && /^[a-z_]+$/.test(s.id), 'id غلط: ' + s.id);
     assert.ok(s.title && s.desc, 'مهارة من غير عنوان أو وصف: ' + s.id);
@@ -135,4 +135,53 @@ test('مهارة مش موجودة بترجع خطأ مش استثناء', () =>
   const r = sk.run('nope', '');
   assert.equal(r.ok, false);
   assert.match(r.text, /مفيش مهارة/);
+});
+
+/* ---------- المهارات الجديدة ---------- */
+test('نسبة وخصم', () => {
+  const { sk } = makeSkills();
+  assert.match(sk.run('percent', '20% من 1500').text, /300/);
+  assert.match(sk.run('percent', '800 - 15%').text, /680/);
+  assert.match(sk.run('percent', '500 + 10%').text, /550/);
+  assert.equal(sk.run('percent', 'bla').ok, false);
+});
+
+test('كتلة الجسم', () => {
+  const { sk } = makeSkills();
+  const r = sk.run('bmi', '80 180');
+  assert.match(r.text, /24\.69/);
+  assert.match(r.text, /طبيعي/);
+  assert.equal(sk.run('bmi', 'x').ok, false);
+});
+
+test('العمر من تاريخ ميلاد', () => {
+  const { sk } = makeSkills();
+  const r = sk.run('age', '2007-11-12');
+  assert.equal(r.ok, true);
+  assert.match(r.text, /سنة/);
+  assert.equal(sk.run('age', '2099-01-01').ok, false);
+});
+
+test('تقسيم مبلغ', () => {
+  const { sk } = makeSkills();
+  assert.match(sk.run('split', '1200 على 5').text, /240/);
+  assert.match(sk.run('split', '100 على 3').text, /فاضل/);
+  assert.equal(sk.run('split', 'x').ok, false);
+});
+
+test('اختيار عشوائي', () => {
+  const { sk } = makeSkills();
+  const n = sk.run('random', 'من 1 لـ 10');
+  assert.equal(n.ok, true);
+  assert.match(n.text, /رقم عشوائي/);
+  const pick = sk.run('random', 'اختار قهوة، شاي، عصير');
+  assert.equal(pick.ok, true);
+  assert.match(pick.text, /(قهوة|شاي|عصير)/);
+});
+
+test('أرقام رومانية في الاتجاهين', () => {
+  const { sk } = makeSkills();
+  assert.match(sk.run('roman', '1987').text, /MCMLXXXVII/);
+  assert.match(sk.run('roman', 'MCMLXXXVII').text, /1987/);
+  assert.equal(sk.run('roman', '4000').ok, false);
 });
