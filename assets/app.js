@@ -1,35 +1,35 @@
-import { MODELS, LocalEngine, RemoteEngine } from './engines.js?v=0413k';
-import { createSkills } from './skills.js?v=0413k';
-import { detectSkill, fallbackReply } from './router.js?v=0413k';
+import { MODELS, LocalEngine, RemoteEngine } from './engines.js?v=0413m';
+import { createSkills } from './skills.js?v=0413m';
+import { detectSkill, fallbackReply } from './router.js?v=0413m';
 import {
   KEY_PROVIDERS, provider as keyProvider, maskKey, validateEntry, makeEntry,
   upsertKey, removeKey, keysByScope, activeKey, describeActive, engineConfigFromKey, testKey, resolveEngine, modelsFor
-} from './keys.js?v=0413k';
-import { SHARED_PROXY_URL, SHARED_MODEL } from './config.js?v=0413k';
-import { buildCatalog, findEntry, defaultEntry, enginePlan, canAnswer } from './catalog.js?v=0413k';
-import { PROMPTS, PROMPT_CATEGORIES, searchPrompts } from './prompts.js?v=0413k';
-import { imageRequestBody, imageError, fileNameFor, imageIntent, IMAGE_MODELS, IMAGE_SIZES, sizeOf } from './images.js?v=0413k';
-import { proofFor } from './proof.js?v=0413k';
+} from './keys.js?v=0413m';
+import { SHARED_PROXY_URL, SHARED_MODEL } from './config.js?v=0413m';
+import { buildCatalog, findEntry, defaultEntry, enginePlan, canAnswer } from './catalog.js?v=0413m';
+import { PROMPTS, PROMPT_CATEGORIES, searchPrompts } from './prompts.js?v=0413m';
+import { imageRequestBody, imageError, fileNameFor, imageIntent, IMAGE_MODELS, IMAGE_SIZES, sizeOf } from './images.js?v=0413m';
+import { proofFor } from './proof.js?v=0413m';
 // المكتبة اختيارية في التحميل: لو الملف مش منشور، الصفحة كلها تفضل شغالة.
-const libMod = await import('./library.js?v=0413k').catch(() => null);
+const libMod = await import('./library.js?v=0413m').catch(() => null);
 const loadLibrary = libMod ? libMod.loadLibrary : async () => ({ skills: [], animations: [], prompts: [], ok: false, errors: ['library-unavailable'] });
 const buildIndex = libMod ? libMod.buildIndex : () => [];
 const libSearch = libMod ? libMod.search : () => [];
 const kindLabel = libMod ? libMod.kindLabel : () => '';
 const codeItem = libMod ? libMod.codeItem : () => null;
 const itemLink = libMod ? libMod.itemLink : () => '';
-import { buildChain, nextCandidate, shouldRetry, failureLine } from './fallback.js?v=0413k';
-import { crewReviewPrompt, pickReviewer, crewSummary, crewHeadline } from './crew.js?v=0413k';
+import { buildChain, nextCandidate, shouldRetry, failureLine } from './fallback.js?v=0413m';
+import { crewReviewPrompt, pickReviewer, crewSummary, crewHeadline } from './crew.js?v=0413m';
 // ملف الفريق بيتحمّل بشكل اختياري: لو مش منشور، الصفحة كلها تفضل شغالة عادي.
-const teamMod = await import('./team.js?v=0413k').catch(() => null);
+const teamMod = await import('./team.js?v=0413m').catch(() => null);
 const TEAM_STEPS = teamMod ? teamMod.TEAM_STEPS : [];
 const unlockTeamApi = teamMod ? teamMod.unlockTeam : async () => ({ ok: false });
 const pickThree = teamMod ? teamMod.pickThree : () => [];
 const draftMessages = teamMod ? teamMod.draftMessages : () => [];
 const critiqueMessages = teamMod ? teamMod.critiqueMessages : () => [];
 const reviewMessages = teamMod ? teamMod.reviewMessages : () => [];
-import { isConfigured, applyProvider } from './remote.js?v=0413k';
-import { VERSIONS, CURRENT_VERSION } from './changelog.js?v=0413k';
+import { isConfigured, applyProvider } from './remote.js?v=0413m';
+import { VERSIONS, CURRENT_VERSION } from './changelog.js?v=0413m';
 
 /* ============ التخزين ============ */
 const KEY = 'aql.v1';
@@ -115,6 +115,7 @@ const el = {
   progress: $('#engineProgress'), fill: $('#progressFill'), progressText: $('#progressText'),
   drawer: $('#drawer'), scrim: $('#scrim'),
   dlgSettings: $('#dlgSettings'), dlgTools: $('#dlgTools'), dlgImage: $('#dlgImage'),
+  dlgCompare: $('#dlgCompare'),
   tplMsg: $('#tplMsg')
 };
 
