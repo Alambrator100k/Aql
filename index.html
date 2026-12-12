@@ -115,7 +115,10 @@
   </main>
 
   <form class="composer" id="composer" autocomplete="off">
+    <div class="upload-preview" id="uploadPreview" aria-live="polite"></div>
+    <input id="imageUpload" type="file" accept="image/jpeg,image/png,image/webp" hidden>
     <div class="composer-box">
+      <button type="button" class="icon-btn mic" id="btnUploadImage" aria-label="أرفق صورة" title="أرفق صورة"><svg aria-hidden="true"><use href="#i-plus"/></svg></button>
       <textarea id="input" rows="1" placeholder="اكتب رسالتك… أو «افتكر إن…» وأنا هحفظها" aria-label="رسالتك"></textarea>
       <button type="button" class="icon-btn mic" id="btnMic" aria-label="قول بالصوت" title="قول بالصوت">
         <svg><use href="#i-mic"/></svg>
@@ -396,6 +399,6 @@
   </article>
 </template>
 
-<script type="module" src="assets/app.js?v=0414d"></script>
+<script type="module" src="assets/app.js?v=0414e"></script>
 </body>
 </html>
