@@ -10,7 +10,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Rubik:wght@300;400;500;600;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="assets/app.css?v=0412c">
+<link rel="stylesheet" href="assets/app.css?v=0412d">
 </head>
 <body>
 
@@ -126,7 +126,14 @@
     </div>
     <div class="composer-foot">
       <span class="pill" id="enginePill"><svg><use href="#i-shield"/></svg><span>محلي على جهازك</span></span>
-      <span class="pill ghost" id="skillHint">١٤ مهارة شغالة محليًا: حساب، وقت، وحدات، ذاكرة، لينك، كلمة سر</span>
+      <label class="modelpick" title="اختار الموديل">
+        <svg><use href="#i-chip"/></svg>
+        <select id="modelPick" aria-label="الموديل"></select>
+      </label>
+      <button type="button" class="pill compare-btn" id="btnCompare" title="قارن إجابتين">
+        <svg><use href="#i-tools"/></svg><span>قارن</span>
+      </button>
+      <span class="pill ghost" id="skillHint">٢٠ مهارة شغالة محليًا</span>
     </div>
   </form>
 </div>
@@ -287,6 +294,22 @@
   </form>
 </dialog>
 
+<dialog class="sheet" id="dlgCompare">
+  <div class="sheet-inner">
+    <header class="sheet-head">
+      <strong>قارن إجابتين</strong>
+      <button class="icon-btn" id="btnCompareClose" aria-label="إغلاق"><svg><use href="#i-close"/></svg></button>
+    </header>
+    <div class="sheet-body">
+      <p class="hint">السؤال اللي في خانة الكتابة هيتبعت للموديلين في نفس الوقت، والنتيجة تظهر جنب بعض.</p>
+      <label class="field"><span>الموديل الأول</span><select id="cmpA"></select></label>
+      <label class="field"><span>الموديل التاني</span><select id="cmpB"></select></label>
+      <button type="button" class="btn btn-primary" id="btnRunCompare">شغّل المقارنة</button>
+      <p class="hint" id="cmpOut" hidden></p>
+    </div>
+  </div>
+</dialog>
+
 <template id="tplMsg">
   <article class="msg">
     <div class="msg-head"><span class="who"></span><span class="meta"></span></div>
@@ -298,6 +321,6 @@
   </article>
 </template>
 
-<script type="module" src="assets/app.js?v=0412c"></script>
+<script type="module" src="assets/app.js?v=0412d"></script>
 </body>
 </html>

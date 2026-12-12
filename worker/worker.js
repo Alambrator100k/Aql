@@ -42,6 +42,13 @@ const DEFAULT_ORIGINS = ['https://alambrator100k.github.io'];
 const MAX_BODY_BYTES = 64 * 1024;
 const CHALLENGE_TTL = 120;
 
+// مفاتيح متعددة لكل مزود: GROQ_API_KEYS="k1,k2,k3" أو مفتاح واحد في GROQ_API_KEY
+export function keysFor(env, def) {
+  const csv = env[def.env + 'S'];
+  const raw = csv || env[def.env] || '';
+  return String(raw).split(',').map(x => x.trim()).filter(Boolean);
+}
+
 function num(v, d) {
   const n = parseInt(v, 10);
   return Number.isFinite(n) && n > 0 ? n : d;
@@ -126,7 +133,8 @@ export default {
           globalDaily: num(env.GLOBAL_DAILY, 800),
           perIpMinute: num(env.PER_IP_MINUTE, 20)
         },
-        providers: Object.keys(PROVIDERS).filter(k => !!env[PROVIDERS[k].env]),
+        providers: Object.keys(PROVIDERS).filter(k => keysFor(env, PROVIDERS[k]).length > 0),
+        keyCounts: Object.fromEntries(Object.keys(PROVIDERS).map(k => [k, keysFor(env, PROVIDERS[k]).length])),
         models: allowedModels()
       }, 200, cors);
     }
@@ -189,8 +197,8 @@ export default {
     if (!def.models.includes(model)) {
       return json({ error: { message: 'الموديل ده مش مسموح على البروكسي: ' + model } }, 400, cors);
     }
-    const apiKey = env[def.env];
-    if (!apiKey) {
+    const pool = keysFor(env, def);
+    if (!pool.length) {
       return json({ error: { message: 'المزود ' + id + ' مش متظبط على البروكسي.' } }, 503, cors);
     }
 
@@ -202,9 +210,14 @@ export default {
     if (!g.ok) {
       return json({ error: { message: 'خلص حد الاستخدام اليومي للبروكسي كله. جرّب بكرة أو حط مفتاحك من الإعدادات.' } }, 429, cors);
     }
-    const k = await bump(env, `q:key:${id}:${day}`, perKeyLimit, 172800);
-    if (!k.ok) {
-      return json({ error: { message: 'خلص حد الاستخدام اليومي للمزود ' + id + '. جرّب مزود تاني أو حط مفتاحك.' } }, 429, cors);
+    // دور على أول مفتاح لسه فيه رصيد، وعدّ لكل مفتاح على حدة (مفيش تسريب لأي مفتاح في الرد)
+    let apiKey = null;
+    for (let i = 0; i < pool.length; i++) {
+      const slot = await bump(env, `q:key:${id}:${i}:${day}`, perKeyLimit, 172800);
+      if (slot.ok) { apiKey = pool[i]; break; }
+    }
+    if (!apiKey) {
+      return json({ error: { message: 'خلص حد الاستخدام اليومي لكل مفاتيح ' + id + '. جرّب مزود تاني أو حط مفتاحك من الإعدادات.' } }, 429, cors);
     }
 
     const payload = { ...body, model, stream: false };
