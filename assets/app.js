@@ -1,35 +1,35 @@
-import { MODELS, LocalEngine, RemoteEngine } from './engines.js?v=0413p';
-import { createSkills } from './skills.js?v=0413p';
-import { detectSkill, fallbackReply } from './router.js?v=0413p';
+import { MODELS, LocalEngine, RemoteEngine } from './engines.js?v=0413q';
+import { createSkills } from './skills.js?v=0413q';
+import { detectSkill, fallbackReply } from './router.js?v=0413q';
 import {
   KEY_PROVIDERS, provider as keyProvider, maskKey, validateEntry, makeEntry,
   upsertKey, removeKey, keysByScope, activeKey, describeActive, engineConfigFromKey, testKey, resolveEngine, modelsFor
-} from './keys.js?v=0413p';
-import { SHARED_PROXY_URL, SHARED_MODEL, SITES } from './config.js?v=0413p';
-import { buildCatalog, findEntry, defaultEntry, enginePlan, canAnswer } from './catalog.js?v=0413p';
-import { PROMPTS, PROMPT_CATEGORIES, searchPrompts } from './prompts.js?v=0413p';
-import { imageRequestBody, imageError, fileNameFor, imageIntent, IMAGE_MODELS, IMAGE_SIZES, sizeOf } from './images.js?v=0413p';
-import { proofFor } from './proof.js?v=0413p';
+} from './keys.js?v=0413q';
+import { SHARED_PROXY_URL, SHARED_MODEL, SITES } from './config.js?v=0413q';
+import { buildCatalog, findEntry, defaultEntry, enginePlan, canAnswer } from './catalog.js?v=0413q';
+import { PROMPTS, PROMPT_CATEGORIES, searchPrompts } from './prompts.js?v=0413q';
+import { imageRequestBody, imageError, fileNameFor, imageIntent, IMAGE_MODELS, IMAGE_SIZES, sizeOf } from './images.js?v=0413q';
+import { proofFor } from './proof.js?v=0413q';
 // المكتبة اختيارية في التحميل: لو الملف مش منشور، الصفحة كلها تفضل شغالة.
-const libMod = await import('./library.js?v=0413p').catch(() => null);
+const libMod = await import('./library.js?v=0413q').catch(() => null);
 const loadLibrary = libMod ? libMod.loadLibrary : async () => ({ skills: [], animations: [], prompts: [], ok: false, errors: ['library-unavailable'] });
 const buildIndex = libMod ? libMod.buildIndex : () => [];
 const libSearch = libMod ? libMod.search : () => [];
 const kindLabel = libMod ? libMod.kindLabel : () => '';
 const codeItem = libMod ? libMod.codeItem : () => null;
 const itemLink = libMod ? libMod.itemLink : () => '';
-import { buildChain, nextCandidate, shouldRetry, failureLine } from './fallback.js?v=0413p';
-import { crewReviewPrompt, pickReviewer, crewSummary, crewHeadline } from './crew.js?v=0413p';
+import { buildChain, nextCandidate, shouldRetry, failureLine } from './fallback.js?v=0413q';
+import { crewReviewPrompt, pickReviewer, crewSummary, crewHeadline } from './crew.js?v=0413q';
 // ملف الفريق بيتحمّل بشكل اختياري: لو مش منشور، الصفحة كلها تفضل شغالة عادي.
-const teamMod = await import('./team.js?v=0413p').catch(() => null);
+const teamMod = await import('./team.js?v=0413q').catch(() => null);
 const TEAM_STEPS = teamMod ? teamMod.TEAM_STEPS : [];
 const unlockTeamApi = teamMod ? teamMod.unlockTeam : async () => ({ ok: false });
 const pickThree = teamMod ? teamMod.pickThree : () => [];
 const draftMessages = teamMod ? teamMod.draftMessages : () => [];
 const critiqueMessages = teamMod ? teamMod.critiqueMessages : () => [];
 const reviewMessages = teamMod ? teamMod.reviewMessages : () => [];
-import { isConfigured, applyProvider } from './remote.js?v=0413p';
-import { VERSIONS, CURRENT_VERSION } from './changelog.js?v=0413p';
+import { isConfigured, applyProvider } from './remote.js?v=0413q';
+import { VERSIONS, CURRENT_VERSION } from './changelog.js?v=0413q';
 
 /* ============ التخزين ============ */
 const KEY = 'aql.v1';
@@ -1156,8 +1156,6 @@ function bindSettings() {
     kf.hidden = true;
     fillSettings();
     refreshCatalog();
-  renderLibrary();
-  initLibrary();
     try { ensureRemoteEngine(); } catch (e) {}
   });
   $('#kfCancel').addEventListener('click', () => { kf.hidden = true; });
@@ -1837,6 +1835,8 @@ if (state.settings.engine === 'remote' && activeKey(state)) { try { ensureRemote
   localSupport = s;
   proxyModels = await loadProxyModels();
   refreshCatalog();
+  renderLibrary();
+  initLibrary();
   if (s.ok) {
     setEngineCard('المحرك المحلي جاهز للتحميل', 'اضغط «حمّل المحرك» وخلّي الصفحة مفتوحة لحد ما يخلص. بعد كده كل حاجة بتشتغل على جهازك.', '');
     setChip('جاهز للتحميل', false);
