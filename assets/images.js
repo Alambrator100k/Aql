@@ -7,11 +7,21 @@ export const FREE_LIMIT_SECONDS = 45;
 export const IMAGE_NOTICE =
   'الصورة بتتولد على خدمة مجانية عامة بدون مفتاح، يعني الوصف اللي بتكتبه بيخرج من جهازك للخدمة دي. مفيش صورة بتتحفظ عندنا.';
 
+// الموديلات المتاحة على Workers AI بتاعنا (مفتوحة المصدر: FLUX.1 schnell من Black Forest Labs).
 export const IMAGE_MODELS = [
-  { id: 'flux', label: 'فلوكس — أدق' },
-  { id: 'turbo', label: 'توربو — أسرع' },
-  { id: 'sana', label: 'سانا — ألوان أقوى' }
+  { id: 'flux-1-schnell', label: 'FLUX.1 schnell — سريع ومجاني' }
 ];
+
+export const ASPECT_FOR_SIZE = { square: '1:1', portrait: '9:16', landscape: '16:9' };
+
+export function imageRequestBody({ prompt = '', model = 'flux-1-schnell', aspect = '1:1', steps = 4, translate = true } = {}) {
+  const text = String(prompt || '').trim();
+  if (!text) throw new Error('اكتب وصف الصورة الأول.');
+  if (text.length > 2048) throw new Error('الوصف أطول من ٢٠٤٨ حرف.');
+  const m = IMAGE_MODELS.some(x => x.id === model) ? model : IMAGE_MODELS[0].id;
+  const a = ASPECT_FOR_SIZE[aspect] || aspect || '1:1';
+  return { prompt: text, model: m, aspect_ratio: a, steps, translate: translate !== false };
+}
 
 export const IMAGE_SIZES = [
   { id: 'square', label: 'مربع', w: 768, h: 768 },
