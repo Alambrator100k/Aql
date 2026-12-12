@@ -355,6 +355,49 @@ async function urlscanLookup(domain) {
   return { ok: true, total: j.total || results.length, scanned: results.length, malicious: malicious.length, lastScan: last };
 }
 
+
+// الدومينات الرسمية لكل براند: لو المضيف هو الدومين الرسمي أو subdomain منه،
+// ممنوع تتهمه بالتقليد. القاعدة بتشتغل بس على اللي شبهه ومش هو.
+const BRAND_DOMAINS = {
+  google: ['google.com', 'google.co.uk', 'google.de', 'google.fr', 'google.eg', 'google.es', 'google.it', 'google.ca', 'google.com.au', 'googleapis.com', 'googleusercontent.com', 'gstatic.com', 'youtube.com', 'youtu.be', 'goo.gl', 'withgoogle.com', 'android.com'],
+  paypal: ['paypal.com', 'paypal.me', 'paypalobjects.com', 'paypal.co.uk', 'paypal.de'],
+  microsoft: ['microsoft.com', 'live.com', 'office.com', 'office365.com', 'outlook.com', 'hotmail.com', 'msn.com', 'bing.com', 'windows.com', 'azure.com', 'sharepoint.com', 'microsoftonline.com', 'microsoftstore.com', 'skype.com', 'xbox.com'],
+  apple: ['apple.com', 'icloud.com', 'apple.co', 'me.com', 'appstore.com'],
+  facebook: ['facebook.com', 'fb.com', 'fbcdn.net', 'messenger.com', 'facebook.net'],
+  whatsapp: ['whatsapp.com', 'whatsapp.net'],
+  instagram: ['instagram.com', 'cdninstagram.com'],
+  amazon: ['amazon.com', 'amazon.co.uk', 'amazon.de', 'amazon.eg', 'amazon.ae', 'amazon.sa', 'amazonaws.com', 'media-amazon.com', 'amzn.to', 'audible.com'],
+  netflix: ['netflix.com', 'nflxvideo.net', 'nflximg.net'],
+  linkedin: ['linkedin.com', 'licdn.com'],
+  twitter: ['twitter.com', 'x.com', 't.co', 'twimg.com'],
+  youtube: ['youtube.com', 'youtu.be', 'ytimg.com'],
+  telegram: ['telegram.org', 't.me', 'telegram.me', 'telesco.pe'],
+  tiktok: ['tiktok.com', 'tiktokcdn.com', 'musical.ly'],
+  binance: ['binance.com', 'binance.us', 'bnbstatic.com'],
+  coinbase: ['coinbase.com', 'coinbase.co.uk'],
+  stripe: ['stripe.com', 'stripe.network'],
+  dropbox: ['dropbox.com', 'dropboxstatic.com', 'dropboxusercontent.com'],
+  vodafone: ['vodafone.com', 'vodafone.com.eg', 'vodafone.co.uk'],
+  etisalat: ['etisalat.ae', 'etisalat.eg'],
+  instapay: ['instapay.today', 'instapay.com.eg'],
+  fawry: ['fawry.com'],
+  nbe: ['nbe.com.eg'],
+  banquemisr: ['banquemisr.com'],
+  dhl: ['dhl.com', 'dhl.de', 'dhlparcel.com'],
+  aramex: ['aramex.com'],
+  steam: ['steampowered.com', 'steamcommunity.com', 'valvesoftware.com']
+};
+
+function isOfficialHost(host) {
+  const h = String(host || '').toLowerCase().replace(/\.$/, '');
+  for (const list of Object.values(BRAND_DOMAINS)) {
+    for (const d of list) {
+      if (h === d || h.endsWith('.' + d)) return true;
+    }
+  }
+  return false;
+}
+
 export async function scanUrl(rawUrl) {
   const out = { url: rawUrl, verdict: 'unknown', score: 0, reasons: [], sources: {} };
   let u;
@@ -388,12 +431,16 @@ export async function scanUrl(rawUrl) {
   // 6) اختصار روابط
   if (SHORTENERS.includes(domain)) add('url_shortener', 10, 'خدمة اختصار روابط تخفي الوجهة: ' + domain);
   // 7) تشابه مع براندات (typosquat)
+  const official = isOfficialHost(host);
+  if (official) {
+    out.reasons.push({ id: 'official_brand_domain', weight: 0, detail: 'المضيف دومين رسمي لبراند معروف: ' + host });
+  }
   const nameOnly = labels[labels.length - 2] || '';
   // الحروف اللي بتتشاف كأرقام: paypa1 -> paypal
   const deleet = (x) => x.replace(/1/g, 'l').replace(/0/g, 'o').replace(/3/g, 'e').replace(/5/g, 's').replace(/\$/g, 's').replace(/@/g, 'a');
   const tokens = nameOnly.split(/[-_.]+/).filter(Boolean);
   let brandHit = '';
-  for (const b of BRANDS) {
+  for (const b of (official ? [] : BRANDS)) {
     if (nameOnly === b) { brandHit = ''; break; }
     for (const tok of tokens) {
       const norm = deleet(tok);
