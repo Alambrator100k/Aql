@@ -280,7 +280,7 @@ function renderModelPicker() {
     o.textContent = e.label;
     sel.appendChild(o);
   }
-  const active = findEntry(catalog, prev) || defaultEntry(catalog);
+  const active = findEntry(catalog, prev) || defaultEntry(catalog, SHARED_MODEL);
   if (active) {
     state.settings.activeModelId = active.id;
     sel.value = active.id;
