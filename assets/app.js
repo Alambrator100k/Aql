@@ -1,35 +1,35 @@
-import { MODELS, LocalEngine, RemoteEngine } from './engines.js?v=0413j';
-import { createSkills } from './skills.js?v=0413j';
-import { detectSkill, fallbackReply } from './router.js?v=0413j';
+import { MODELS, LocalEngine, RemoteEngine } from './engines.js?v=0413k';
+import { createSkills } from './skills.js?v=0413k';
+import { detectSkill, fallbackReply } from './router.js?v=0413k';
 import {
   KEY_PROVIDERS, provider as keyProvider, maskKey, validateEntry, makeEntry,
   upsertKey, removeKey, keysByScope, activeKey, describeActive, engineConfigFromKey, testKey, resolveEngine, modelsFor
-} from './keys.js?v=0413j';
-import { SHARED_PROXY_URL, SHARED_MODEL } from './config.js?v=0413j';
-import { buildCatalog, findEntry, defaultEntry, enginePlan, canAnswer } from './catalog.js?v=0413j';
-import { PROMPTS, PROMPT_CATEGORIES, searchPrompts } from './prompts.js?v=0413j';
-import { imageRequestBody, imageError, fileNameFor, imageIntent, IMAGE_MODELS, IMAGE_SIZES, sizeOf } from './images.js?v=0413j';
-import { proofFor } from './proof.js?v=0413j';
+} from './keys.js?v=0413k';
+import { SHARED_PROXY_URL, SHARED_MODEL } from './config.js?v=0413k';
+import { buildCatalog, findEntry, defaultEntry, enginePlan, canAnswer } from './catalog.js?v=0413k';
+import { PROMPTS, PROMPT_CATEGORIES, searchPrompts } from './prompts.js?v=0413k';
+import { imageRequestBody, imageError, fileNameFor, imageIntent, IMAGE_MODELS, IMAGE_SIZES, sizeOf } from './images.js?v=0413k';
+import { proofFor } from './proof.js?v=0413k';
 // المكتبة اختيارية في التحميل: لو الملف مش منشور، الصفحة كلها تفضل شغالة.
-const libMod = await import('./library.js?v=0413j').catch(() => null);
+const libMod = await import('./library.js?v=0413k').catch(() => null);
 const loadLibrary = libMod ? libMod.loadLibrary : async () => ({ skills: [], animations: [], prompts: [], ok: false, errors: ['library-unavailable'] });
 const buildIndex = libMod ? libMod.buildIndex : () => [];
 const libSearch = libMod ? libMod.search : () => [];
 const kindLabel = libMod ? libMod.kindLabel : () => '';
 const codeItem = libMod ? libMod.codeItem : () => null;
 const itemLink = libMod ? libMod.itemLink : () => '';
-import { buildChain, nextCandidate, shouldRetry, failureLine } from './fallback.js?v=0413j';
-import { crewReviewPrompt, pickReviewer, crewSummary, crewHeadline } from './crew.js?v=0413j';
+import { buildChain, nextCandidate, shouldRetry, failureLine } from './fallback.js?v=0413k';
+import { crewReviewPrompt, pickReviewer, crewSummary, crewHeadline } from './crew.js?v=0413k';
 // ملف الفريق بيتحمّل بشكل اختياري: لو مش منشور، الصفحة كلها تفضل شغالة عادي.
-const teamMod = await import('./team.js?v=0413j').catch(() => null);
+const teamMod = await import('./team.js?v=0413k').catch(() => null);
 const TEAM_STEPS = teamMod ? teamMod.TEAM_STEPS : [];
 const unlockTeamApi = teamMod ? teamMod.unlockTeam : async () => ({ ok: false });
 const pickThree = teamMod ? teamMod.pickThree : () => [];
 const draftMessages = teamMod ? teamMod.draftMessages : () => [];
 const critiqueMessages = teamMod ? teamMod.critiqueMessages : () => [];
 const reviewMessages = teamMod ? teamMod.reviewMessages : () => [];
-import { isConfigured, applyProvider } from './remote.js?v=0413j';
-import { VERSIONS, CURRENT_VERSION } from './changelog.js?v=0413j';
+import { isConfigured, applyProvider } from './remote.js?v=0413k';
+import { VERSIONS, CURRENT_VERSION } from './changelog.js?v=0413k';
 
 /* ============ التخزين ============ */
 const KEY = 'aql.v1';
@@ -1471,23 +1471,38 @@ $('#btnRunCompare').addEventListener('click', async () => {
   scrollBottom();
 
   const done = [];
+  const stepOf = i => (TEAM_STEPS && TEAM_STEPS[i]) || { n: String(i + 1), label: 'خطوة ' + (i + 1) };
   const run = async (i, entry, messages) => {
-    const card = teamStepCard(TEAM_STEPS[i].n, TEAM_STEPS[i].label, entry.label, '', null);
+    const st = stepOf(i);
+    const card = teamStepCard(st.n, st.label, entry.label, '', null);
     const b = card.querySelector('.team-step-body');
     b.innerHTML = '<span class="typing"><i></i><i></i><i></i></span>';
     flow.appendChild(card);
     scrollBottom();
-    const r = await askWith(entry, messages, 700);
+    let r;
+    try {
+      r = await askWith(entry, messages, 700);
+    } catch (e) {
+      r = { error: 'استثناء: ' + ((e && e.message) || String(e)) };
+    }
     if (r.error) { b.textContent = 'تعذر: ' + r.error; b.classList.add('bad'); }
     else b.innerHTML = mdToHtml(r.text || '(رد فاضي)');
     scrollBottom();
-    done.push({ n: TEAM_STEPS[i].n, label: TEAM_STEPS[i].label, model: entry.label, text: r.text || '', error: r.error || '' });
+    done.push({ n: st.n, label: st.label, model: entry.label, text: r.text || '', error: r.error || '' });
     return r.text || '';
   };
 
-  const draft = await run(0, picks[0], draftMessages(question));
-  const critique = await run(1, picks[1], critiqueMessages(question, draft));
-  const final = await run(2, picks[2], reviewMessages(question, draft, critique));
+  try {
+    const draft = await run(0, picks[0], draftMessages(question));
+    const critique = await run(1, picks[1], critiqueMessages(question, draft));
+    await run(2, picks[2], reviewMessages(question, draft, critique));
+  } catch (e) {
+    const errLine = document.createElement('div');
+    errLine.className = 'team-step-body bad';
+    errLine.textContent = 'الفريق وقع: ' + ((e && e.message) || String(e));
+    flow.appendChild(errLine);
+    console.error('team run failed', e);
+  }
 
   chat.messages.push({
     role: 'assistant',
@@ -1536,6 +1551,17 @@ function openImageDialog(prompt = '') {
     }
   }
   dlg.showModal();
+}
+
+function blobToDataUrl(blob) {
+  return new Promise(resolve => {
+    try {
+      const fr = new FileReader();
+      fr.onload = () => resolve(String(fr.result || ''));
+      fr.onerror = () => resolve('');
+      fr.readAsDataURL(blob);
+    } catch (e) { resolve(''); }
+  });
 }
 
 async function cropToRatio(blob, sizeId) {
@@ -1609,7 +1635,9 @@ async function generateImage() {
     const sentPrompt = res.headers.get('X-Image-Prompt-En') || '';
     const cropped = await cropToRatio(blob, sizeId);
     const name = fileNameFor(raw, Math.floor(Math.random() * 999983));
-    img.src = URL.createObjectURL(cropped);
+    const dataUrl = await blobToDataUrl(cropped);
+    const src = dataUrl || URL.createObjectURL(cropped);
+    img.src = src;
     img.alt = raw;
     out.hidden = false;
     lastImage = { blob: cropped, name };
@@ -1618,10 +1646,10 @@ async function generateImage() {
     if (sentPrompt) parts.push('الوصف الإنجليزي: ' + sentPrompt);
     status.textContent = parts.join(' · ');
     const chat = currentChat();
-    chat.messages.push({ role: 'assistant', content: 'صورة: ' + raw, ts: Date.now(), image: { url: img.src, prompt: raw, sent: sentPrompt, name, model: usedModel } });
+    chat.messages.push({ role: 'assistant', content: 'صورة: ' + raw, ts: Date.now(), image: { url: src, prompt: raw, sent: sentPrompt, name, model: usedModel } });
     save(); renderChats();
     const node = addMessageNode('bot', 'صورة: ' + raw, Date.now());
-    appendImageTo(node, { url: img.src, prompt: raw, name });
+    appendImageTo(node, { url: src, prompt: raw, name });
     scrollBottom();
   } catch (e) {
     status.className = 'hint bad';
