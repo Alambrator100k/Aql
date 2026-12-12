@@ -54,14 +54,15 @@ export function stepLabel(index) {
   return step ? step.n + ') ' + step.label : '';
 }
 
-export function verifiedProxyModels(health, previouslyVerified = []) {
-  const actual = Array.isArray(health?.models) ? health.models : [];
-  const evidence = new Set(Array.isArray(health?.verifiedModels) ? health.verifiedModels : previouslyVerified);
-  return [...new Set(actual.filter(model => typeof model === 'string' && evidence.has(model)))];
+export function verifiedProxyModels(health, oldBundle) {
+  const allowed = new Set(Array.isArray(health?.models) ? health.models : []);
+  const verified = Array.isArray(health?.verified) ? health.verified : [];
+  const entries = [...new Map(verified.filter(row=>typeof row?.id==='string' && allowed.has(row.id)).map(row=>[row.id,{id:row.id, vision:row.vision===true}])).values()];
+  return Array.isArray(oldBundle) ? entries.map(e=>e.id) : entries;
 }
 
 const JUDGES = {
-  technical: { reason:'سؤال تقني، فالأولوية للاستدلال والبرمجة', prefer:['cf/@cf/deepseek-ai/deepseek-v4-pro-0813','cf/@cf/moonshotai/kimi-k2.7-code','groq/openai/gpt-oss-120b','gemini/gemini-3.5-flash-lite'] },
+  technical: { reason:'سؤال تقني، فالأولوية للاستدلال والبرمجة', prefer:['cf/@cf/deepseek-ai/deepseek-v4-pro-0813','cf/@cf/moonshotai/kimi-k2.7-code','groq/openai/gpt-oss-120b','cf/@cf/openai/gpt-oss-120b','cf/@cf/qwen/qwen2.5-coder-32b-instruct','gemini/gemini-3.5-flash-lite'] },
   writing: { reason:'السؤال فيه كتابة أو لغة، فالأولوية لجودة الصياغة', prefer:['cohere/command-a-03-2025','gemini/gemini-3.5-flash-lite'] },
   general: { reason:'سؤال عام، فالأولوية للموديل العام الأحدث من الخيارات المجرّبة', prefer:['gemini/gemini-3.8-flash','cf/@cf/deepseek-ai/deepseek-v4.1-flash-1017','gemini/gemini-3.5-flash-lite','groq/openai/gpt-oss-120b'] }
 };
