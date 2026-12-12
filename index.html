@@ -130,8 +130,11 @@
         <svg><use href="#i-chip"/></svg>
         <select id="modelPick" aria-label="الموديل"></select>
       </label>
-      <button type="button" class="pill compare-btn" id="btnCompare" title="قارن إجابتين">
-        <svg><use href="#i-tools"/></svg><span>قارن</span>
+      <button type="button" class="pill compare-btn" id="btnImage" title="ولّد صورة">
+        <svg><use href="#i-spark"/></svg><span>صورة</span>
+      </button>
+      <button type="button" class="pill compare-btn" id="btnCompare" title="فريق: موديلين ومراجع">
+        <svg><use href="#i-tools"/></svg><span>فريق</span>
       </button>
       <span class="pill ghost" id="skillHint">٢٠ مهارة شغالة محليًا</span>
     </div>
@@ -254,6 +257,23 @@
           <input type="checkbox" id="setVoiceOut">
           <span>اقرأ الردود بصوت</span>
         </label>
+        <label class="field">
+          <span>طول الرد</span>
+          <select id="setLen">
+            <option value="short">قصير ومباشر</option>
+            <option value="normal">عادي</option>
+            <option value="long">مفصّل</option>
+          </select>
+        </label>
+        <label class="field">
+          <span>حرارة الإجابة</span>
+          <input id="setTemp" type="range" min="0" max="1" step="0.1">
+        </label>
+      </fieldset>
+
+      <fieldset>
+        <legend>الجديد في عقل</legend>
+        <div id="verList" class="ver-box"></div>
       </fieldset>
 
       <fieldset>
@@ -304,8 +324,37 @@
       <p class="hint">السؤال اللي في خانة الكتابة هيتبعت للموديلين في نفس الوقت، والنتيجة تظهر جنب بعض.</p>
       <label class="field"><span>الموديل الأول</span><select id="cmpA"></select></label>
       <label class="field"><span>الموديل التاني</span><select id="cmpB"></select></label>
-      <button type="button" class="btn btn-primary" id="btnRunCompare">شغّل المقارنة</button>
+      <label class="switch">
+        <input type="checkbox" id="cmpReview" checked>
+        <span>موديل تالت يراجع الاتنين ويقول لو في خلاف</span>
+      </label>
+      <label class="field"><span>المراجع</span><select id="cmpRev"></select></label>
+      <button type="button" class="btn btn-primary" id="btnRunCompare">شغّل الفريق</button>
       <p class="hint" id="cmpOut" hidden></p>
+    </div>
+  </div>
+</dialog>
+
+<dialog class="sheet" id="dlgImage">
+  <div class="sheet-inner">
+    <header class="sheet-head">
+      <strong>توليد صورة</strong>
+      <button class="icon-btn" id="btnImgClose" aria-label="إغلاق"><svg><use href="#i-close"/></svg></button>
+    </header>
+    <div class="sheet-body">
+      <label class="field field-col">
+        <span>وصف الصورة</span>
+        <textarea id="imgPrompt" rows="3" placeholder="مثال: قطة بتشرب قهوة على سطح بيت في القاهرة، ضوء الصبح"></textarea>
+      </label>
+      <div class="field"><span>المقاس</span><div id="imgSizes" class="chiprow"></div></div>
+      <label class="field"><span>الموديل</span><select id="imgModel"></select></label>
+      <button type="button" class="btn btn-primary wide" id="btnImgGo">ولّد الصورة</button>
+      <p class="hint" id="imgStatus"></p>
+      <div id="imgOut" class="imgout" hidden>
+        <img id="imgResult" alt="الصورة المتولدة">
+        <button type="button" class="btn btn-ghost wide" id="btnImgDownload">نزّل الصورة</button>
+      </div>
+      <p class="hint">الصورة بتتولد على خدمة مجانية عامة من غير مفتاح، يعني الوصف اللي بتكتبه بيخرج من جهازك للخدمة دي. الخدمة المجانية بتسمح بصورة كل ٤٥ ثانية. مفيش صورة بتتحفظ عندنا.</p>
     </div>
   </div>
 </dialog>
@@ -321,6 +370,6 @@
   </article>
 </template>
 
-<script type="module" src="assets/app.js?v=0412d"></script>
+<script type="module" src="assets/app.js?v=0412e"></script>
 </body>
 </html>
