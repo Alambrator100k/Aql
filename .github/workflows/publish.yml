@@ -1,0 +1,166 @@
+# publish.yml — نشر ملفات هذا المستودع من issues يفتحها صاحب المستودع وحده.
+#
+# قاعدة أساسية: كل حاجة بتتنشر من هنا بتبقى عامة على النت. ممنوع تحط في أي issue
+# مفاتيح أو توكنات أو بيانات شخصية. لو المحتوى فيه حاجة شكلها مفتاح، الـjob بيفشل
+# من غير ما يكتب ولا بايت، والسبب بيظهر في صفحة الـrun.
+#
+# صيغة العنوان: LIBFILE:<batch>:<path>:<part>/<total>
+# جسم الـissue: جزء من محتوى الملف، مشفّر base64 بدون أسطر جديدة.
+#
+# الحمايات:
+#   - الـjob ما بيشتغلش غير لو الـissue من صاحب المستودع (OWNER).
+#   - صلاحية contents: write على الـjob ده بس.
+#   - المسار لازم يطابق قائمة مسموحة حرفيًا لهذا المستودع.
+#   - مرفوض أي مسار فيه ".." أو بيبدأ بـ"/" أو تحت ".github/".
+#   - التوكن ما بيتكتبش جوه أي ملف؛ المحتوى المكتوب هو جسم الـissue وبس.
+name: publish
+on:
+  issues:
+    types: [opened, edited]
+jobs:
+  publish:
+    if: github.event.issue.user.login == github.repository_owner && github.event.issue.author_association == 'OWNER'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate and write the allowlisted file
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ISSUE_TITLE: ${{ github.event.issue.title }}
+          ALLOWLIST_JSON: '["CREDITS.md", "PUBLISH_QUEUE.md", "README.md", "ROADMAP.md", "SKILLS.md", "assets/app.css", "assets/app.js", "assets/catalog.js", "assets/changelog.js", "assets/config.js", "assets/crew.js", "assets/engines.js", "assets/fallback.js", "assets/images.js", "assets/keys.js", "assets/prompts.js", "assets/proof.js", "assets/remote.js", "assets/router.js", "assets/skills.js", "index.html", "worker/README.md", "worker/worker.js", "worker/wrangler.toml"]'
+        run: |
+          python3 - <<'PY'
+          import base64, json, os, re, subprocess, sys
+
+          ALLOW = set(json.loads(os.environ["ALLOWLIST_JSON"]))
+          MAX_BYTES = 3 * 1024 * 1024
+
+          def die(msg, detail=""):
+              print("::error::" + msg)
+              if detail:
+                  print(detail)
+              sys.exit(1)
+
+          def check_path(p):
+              if not p:
+                  die("no path in issue title")
+              if p != p.strip():
+                  die("path has leading/trailing whitespace")
+              if p.startswith("/"):
+                  die("path starts with a slash: " + p)
+              if ".." in p:
+                  die("path contains '..': " + p)
+              if "\\" in p:
+                  die("path contains a backslash: " + p)
+              if p == ".github" or p.startswith(".github/") or "/.github/" in p:
+                  die("refusing to write anything under .github/: " + p)
+              if p not in ALLOW:
+                  die("path is not in this repo's allowlist: " + p,
+                      "allowed: " + ", ".join(sorted(ALLOW)))
+              return p
+
+          # Secret patterns. We never print what matched, only the rule name and line number,
+          # because run logs are public.
+          RULES = [
+              ("gsk_ token", re.compile(r"gsk_[A-Za-z0-9]{10,}")),
+              ("AIza key", re.compile(r"AIza[0-9A-Za-z_\-]{20,}")),
+              ("sk- key", re.compile(r"(?<![A-Za-z0-9])sk-[A-Za-z0-9_\-]{16,}")),
+              ("AQ.Ab8 key", re.compile(r"AQ\.Ab8[A-Za-z0-9_\-]{10,}")),
+              ("ghp_ token", re.compile(r"ghp_[A-Za-z0-9]{20,}")),
+              ("github_pat token", re.compile(r"github_pat_[A-Za-z0-9_]{20,}")),
+              ("AKIA key", re.compile(r"AKIA[0-9A-Z]{16}")),
+              ("private key block", re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----")),
+              ("long hex run", re.compile(r"(?<![0-9A-Fa-f/])[0-9A-Fa-f]{40,}(?![0-9A-Fa-f/])")),
+              ("long base64 run", re.compile(r"[A-Za-z0-9+/]{200,}={0,2}")),
+          ]
+
+          URL_RX = re.compile(r"[A-Za-z0-9_.\-]+/[A-Za-z0-9_.\-]+/(?:blob|tree|commit)/[0-9A-Fa-f]{7,}")
+
+          def scan(text):
+              hits = []
+              for lineno, line in enumerate(text.splitlines(), 1):
+                  line = URL_RX.sub("<url>", line)
+                  for name, rx in RULES:
+                      if rx.search(line):
+                          hits.append((name, lineno))
+              if hits:
+                  shown = ", ".join("%s on line %d" % (n, l) for n, l in hits[:10])
+                  die("refusing to publish: content looks like it holds a secret (%s)" % shown,
+                      "Nothing was written. Remove the secret from the issue body and reopen it.")
+
+          def api_issues():
+              out = subprocess.run(
+                  ["gh", "issue", "list", "--state", "open", "--limit", "300",
+                   "--json", "number,title,body"],
+                  check=True, capture_output=True, text=True)
+              return json.loads(out.stdout or "[]")
+
+          def main():
+              title = os.environ.get("ISSUE_TITLE", "")
+              m = re.match(r"^LIBFILE:([A-Za-z0-9_-]{4,40}):(.+):(\d{1,3})/(\d{1,3})$", title)
+              if not m:
+                  print("not a LIBFILE issue; nothing to do: %r" % title)
+                  return
+              batch, path, part, total = m.group(1), check_path(m.group(2)), int(m.group(3)), int(m.group(4))
+              if total < 1 or total > 200 or part < 1 or part > total:
+                  die("bad part numbers in title: %d/%d" % (part, total))
+
+              issues = api_issues()
+              parts = {}
+              for it in issues:
+                  mm = re.match(r"^LIBFILE:([A-Za-z0-9_-]{4,40}):(.+):(\d{1,3})/(\d{1,3})$", it.get("title") or "")
+                  if not mm:
+                      continue
+                  if mm.group(1) != batch or mm.group(2) != path or int(mm.group(4)) != total:
+                      continue
+                  parts[int(mm.group(3))] = it.get("body") or ""
+
+              missing = [i for i in range(1, total + 1) if i not in parts]
+              if missing:
+                  print("waiting for parts %s of %s (have %s); no file written yet"
+                        % (missing, path, sorted(parts)))
+                  return
+
+              raw = b""
+              for i in range(1, total + 1):
+                  body = re.sub(r"\s+", "", parts[i])
+                  try:
+                      raw += base64.b64decode(body, validate=True)
+                  except Exception:
+                      die("part %d of %s is not valid base64" % (i, path))
+                  if len(raw) > MAX_BYTES:
+                      die("payload for %s is over the %d byte cap" % (path, MAX_BYTES))
+              try:
+                  text = raw.decode("utf-8")
+              except UnicodeDecodeError:
+                  die("payload for %s is not valid UTF-8" % path)
+
+              scan(text)
+
+              os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+              with open(path, "w", encoding="utf-8", newline="") as f:
+                  f.write(text)
+              print("wrote %s (%d bytes, %d part(s), batch %s)" % (path, len(raw), total, batch))
+              with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as f:
+                  f.write("TARGET_PATH=" + path + "\n")
+
+          main()
+          PY
+      - name: Commit the file
+        run: |
+          set -eu
+          if [ -z "${TARGET_PATH:-}" ]; then
+            echo "no file was written in this run"
+            exit 0
+          fi
+          git config user.name "publish-bot"
+          git config user.email "actions@users.noreply.github.com"
+          git add -- "$TARGET_PATH"
+          if git diff --cached --quiet; then
+            echo "no change to $TARGET_PATH"
+            exit 0
+          fi
+          git commit -m "publish: $TARGET_PATH"
+          git push
