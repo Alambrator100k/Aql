@@ -149,7 +149,7 @@ async function promptToEnglish(env, prompt) {
   }
 }
 
-async function handleImage(env, body, cors) {
+async function handleImage(env, body, cors, st) {
   if (!env.AI) {
     return json({ error: { message: 'توليد الصور مش متظبط: binding اسمه AI مش مربوط.' } }, 503, cors);
   }
@@ -170,7 +170,7 @@ async function handleImage(env, body, cors) {
 
   // حد يومي للصور: كل صورة flux بتاكل ~172 نيون، والخطة المجانية 10,000 في اليوم
   const limit = num(env.IMAGE_DAILY, 40);
-  const q = await bump(env, `q:img:${dayKey()}`, limit, 172800);
+  const q = await hotBump(env, `q:img:${dayKey()}`, limit, 172800, st);
   if (!q.ok) {
     return json({ error: { message: 'خلص حد الصور النهاردة (' + limit + ' صورة). جرّب بكرة.' } }, 429, cors);
   }
@@ -211,7 +211,7 @@ async function handleImage(env, body, cors) {
     return json({ error: { message: 'الموديل رفض الطلب: ' + String((e && e.message) || e) } }, 502, cors);
   }
 
-  const headers = { ...cors, 'X-Image-Model': name, 'Cache-Control': 'no-store' };
+  const headers = { ...cors, 'X-Image-Model': name, 'Cache-Control': 'no-store', 'X-Aql-Kv': kvHeader(st) };
   if (note) headers['X-Image-Note'] = note;
   if (translated) headers['X-Image-Prompt-En'] = translated;
   if (translateError) headers['X-Image-Translate'] = translateError;
@@ -255,8 +255,7 @@ async function handleUnlock(request, env, cors) {
   }
   // حد قاسي لكل IP: 10 محاولات في الدقيقة
   const ip = request.headers.get('CF-Connecting-IP') || 'unknown';
-  const minute = Math.floor(Date.now() / 60000);
-  const rl = await bump(env, `unlock:${ip}:${minute}`, num(env.UNLOCK_PER_MINUTE, 10), 120);
+  const rl = ipMinuteBump(env, 'unlock:' + ip, num(env.UNLOCK_PER_MINUTE, 10));
   if (!rl.ok) {
     return json({ ok: false, error: { message: 'محاولات كتير على كلمة السر. استنى دقيقة.' } }, 429, cors);
   }
@@ -269,11 +268,104 @@ async function handleUnlock(request, env, cors) {
   return json({ ok: timingSafeEqual(digest, expected) }, 200, cors);
 }
 
-async function bump(env, key, limit, ttl) {
-  const cur = parseInt((await env.RATE_KV.get(key)) || '0', 10);
-  if (cur >= limit) return { ok: false, used: cur };
-  await env.RATE_KV.put(key, String(cur + 1), { expirationTtl: ttl });
-  return { ok: true, used: cur + 1 };
+// ---- عدادات ساخنة في ذاكرة الـisolate، والسكب على KV كل شوية ----
+// الخطة المجانية من KV: 100,000 قراءة و1,000 كتابة في اليوم (و1,000 مسح).
+// لو كتبنا على KV مع كل طلب، السعة الحقيقية تبقى ~200 طلب في اليوم مهما كتبنا في wrangler.toml.
+// فبنقرا أساس العداد من KV مرة واحدة لكل isolate، وبنعدّ في الذاكرة، وبنسكب الفرق
+// كل FLUSH_EVERY طلب أو كل FLUSH_MS مللي ثانية، أيهما أسبق. الحصص تبقى تقريبية،
+// لكن البوابة الحقيقية هي تحدي الـPoW + حد الـIP، والسعة الحقيقية تقرب من المعلن.
+// الحالة مربوطة بالـKV binding نفسه (WeakMap)، مش بمتغير عام:
+// في الإنتاج الـbinding ثابت داخل الـisolate، وفي الاختبارات كل env جديد بياخد حالته لوحده.
+const HOT_STATES = new WeakMap();
+function hotState(env) {
+  const k = env && env.RATE_KV;
+  let s = HOT_STATES.get(k);
+  if (!s) {
+    s = { day: '', counters: new Map(), ipMinute: new Map() };
+    HOT_STATES.set(k, s);
+  }
+  return s;
+}
+
+function kvStat(st, kind) { if (st) st[kind] = (st[kind] || 0) + 1; }
+
+async function kvGet(env, key, st) {
+  kvStat(st, 'r');
+  return env.RATE_KV.get(key);
+}
+
+async function kvPut(env, key, value, opts, st) {
+  kvStat(st, 'w');
+  return env.RATE_KV.put(key, value, opts);
+}
+
+async function kvDelete(env, key, st) {
+  kvStat(st, 'd');
+  return env.RATE_KV.delete(key);
+}
+
+function kvHeader(st) {
+  return 'w=' + ((st && st.w) || 0) + ' d=' + ((st && st.d) || 0) + ' r=' + ((st && st.r) || 0);
+}
+
+async function flushCounter(env, key, c, ttl, st) {
+  const delta = c.local;
+  c.local = 0;
+  c.lastFlush = Date.now();
+  if (!delta) return;
+  try {
+    const cur = parseInt((await kvGet(env, key, st)) || '0', 10);
+    const base = Math.max(Number.isFinite(cur) ? cur : 0, c.base) + delta;
+    c.base = base;
+    await kvPut(env, key, String(base), { expirationTtl: ttl }, st);
+  } catch (e) {
+    c.local += delta;
+  }
+}
+
+async function hotBump(env, key, limit, ttl, st) {
+  const hot = hotState(env);
+  const day = dayKey();
+  if (hot.day !== day) {
+    hot.day = day;
+    hot.counters.clear();
+  }
+  let c = hot.counters.get(key);
+  if (!c) {
+    c = { base: 0, local: 0, lastFlush: Date.now() };
+    hot.counters.set(key, c);
+  }
+  // القراءة رخيصة (100,000 في اليوم) والكتابة هي الغالية (1,000)، فبنقرا كل طلب
+  // عشان العداد يفضل مطابق للي في KV، وبنكتب بس لما نجمّع دفعة.
+  const cur = parseInt((await kvGet(env, key, st)) || '0', 10);
+  if (Number.isFinite(cur) && cur > c.base) c.base = cur;
+  const used = c.base + c.local;
+  if (used >= limit) {
+    await flushCounter(env, key, c, ttl, st);
+    return { ok: false, used };
+  }
+  c.local++;
+  if (c.local >= num(env.FLUSH_EVERY, 20) || Date.now() - c.lastFlush >= num(env.FLUSH_MS, 60000)) {
+    await flushCounter(env, key, c, ttl, st);
+  }
+  return { ok: true, used: used + 1 };
+}
+
+// حد لكل IP في الدقيقة: في الذاكرة بس، من غير أي كتابة على KV.
+// كل isolate بيعد لوحده، وده مقبول: الهدف سدّ الجهاز اللي بيضرب بسرعة،
+// والبوابة الحقيقية هي الـPoW (كل طلب لازم يحل تحدي SHA-256 جديد).
+function ipMinuteBump(env, ip, limit) {
+  const hot = hotState(env);
+  const minute = Math.floor(Date.now() / 60000);
+  const key = ip + ':' + minute;
+  const used = (hot.ipMinute.get(key) || 0) + 1;
+  hot.ipMinute.set(key, used);
+  if (hot.ipMinute.size > 5000) {
+    for (const k of hot.ipMinute.keys()) {
+      if (!k.endsWith(':' + minute)) hot.ipMinute.delete(k);
+    }
+  }
+  return { ok: used <= limit, used };
 }
 
 export default {
@@ -283,6 +375,7 @@ export default {
       .split(',').map(s => s.trim()).filter(Boolean);
     const origin = request.headers.get('Origin') || '';
     const cors = corsHeaders(origin, allowed);
+    const st = { r: 0, w: 0, d: 0 };
     const difficulty = num(env.PROOF_DIFFICULTY, 4);
 
     if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });
@@ -314,7 +407,7 @@ export default {
     if (url.pathname === '/challenge' && request.method === 'GET') {
       const challenge = [...crypto.getRandomValues(new Uint8Array(16))]
         .map(b => b.toString(16).padStart(2, '0')).join('');
-      await env.RATE_KV.put('ch:' + challenge, '1', { expirationTtl: CHALLENGE_TTL });
+      await kvPut(env, 'ch:' + challenge, '1', { expirationTtl: CHALLENGE_TTL }, st);
       return json({ challenge, difficulty, expiresIn: CHALLENGE_TTL }, 200, cors);
     }
 
@@ -340,7 +433,7 @@ export default {
     if (!challenge || !nonce || !/^[a-f0-9]{32}$/.test(challenge) || !/^\d{1,12}$/.test(nonce)) {
       return json({ error: { message: 'مفيش تحدي صحيح. اطلب /challenge الأول.' } }, 401, cors);
     }
-    const stored = await env.RATE_KV.get('ch:' + challenge);
+    const stored = await kvGet(env, 'ch:' + challenge, st);
     if (!stored) {
       return json({ error: { message: 'التحدي منتهي أو مستخدم قبل كده.' } }, 401, cors);
     }
@@ -348,12 +441,11 @@ export default {
     if (!digest.startsWith('0'.repeat(difficulty))) {
       return json({ error: { message: 'حل التحدي غلط.' } }, 401, cors);
     }
-    await env.RATE_KV.delete('ch:' + challenge);
+    await kvDelete(env, 'ch:' + challenge, st);
 
-    // حد لكل IP في الدقيقة
+    // حد لكل IP في الدقيقة (في الذاكرة، من غير كتابة على KV)
     const ip = request.headers.get('CF-Connecting-IP') || 'unknown';
-    const minute = Math.floor(Date.now() / 60000);
-    const rl = await bump(env, `rl:${ip}:${minute}`, num(env.PER_IP_MINUTE, 20), 120);
+    const rl = ipMinuteBump(env, ip, num(env.PER_IP_MINUTE, 20));
     if (!rl.ok) {
       return json({ error: { message: 'استنى دقيقة — وصلت لحد الطلبات من نفس الجهاز.' } }, 429, cors);
     }
@@ -368,7 +460,7 @@ export default {
       return json({ error: { message: 'JSON غلط' } }, 400, cors);
     }
 
-    if (isImage) return handleImage(env, body, cors);
+    if (isImage) return handleImage(env, body, cors, st);
 
     const { id, def, model } = pickProvider(body.model);
     if (!id || !def) {
@@ -386,14 +478,14 @@ export default {
     const day = dayKey();
     const globalLimit = num(env.GLOBAL_DAILY, 800);
     const perKeyLimit = num(env.PER_KEY_DAILY, 150);
-    const g = await bump(env, `q:global:${day}`, globalLimit, 172800);
+    const g = await hotBump(env, `q:global:${day}`, globalLimit, 172800, st);
     if (!g.ok) {
       return json({ error: { message: 'خلص حد الاستخدام اليومي للبروكسي كله. جرّب بكرة أو حط مفتاحك من الإعدادات.' } }, 429, cors);
     }
     // دور على أول مفتاح لسه فيه رصيد، وعدّ لكل مفتاح على حدة (مفيش تسريب لأي مفتاح في الرد)
     let apiKey = null;
     for (let i = 0; i < pool.length; i++) {
-      const slot = await bump(env, `q:key:${id}:${i}:${day}`, perKeyLimit, 172800);
+      const slot = await hotBump(env, `q:key:${id}:${i}:${day}`, perKeyLimit, 172800, st);
       if (slot.ok) { apiKey = pool[i]; break; }
     }
     if (!apiKey) {
@@ -413,7 +505,7 @@ export default {
     // مفيش أي تسجيل لمحتوى المحادثة
     return new Response(out, {
       status: upstream.status,
-      headers: { 'Content-Type': 'application/json; charset=utf-8', ...cors }
+      headers: { 'Content-Type': 'application/json; charset=utf-8', 'X-Aql-Kv': kvHeader(st), ...cors }
     });
   }
 };
