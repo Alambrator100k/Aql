@@ -1,35 +1,35 @@
-import { MODELS, LocalEngine, RemoteEngine } from './engines.js?v=0413r';
-import { createSkills } from './skills.js?v=0413r';
-import { detectSkill, fallbackReply } from './router.js?v=0413r';
+import { MODELS, LocalEngine, RemoteEngine } from './engines.js?v=0413s';
+import { createSkills } from './skills.js?v=0413s';
+import { detectSkill, fallbackReply } from './router.js?v=0413s';
 import {
   KEY_PROVIDERS, provider as keyProvider, maskKey, validateEntry, makeEntry,
   upsertKey, removeKey, keysByScope, activeKey, describeActive, engineConfigFromKey, testKey, resolveEngine, modelsFor
-} from './keys.js?v=0413r';
-import { SHARED_PROXY_URL, SHARED_MODEL, SITES, SCAN_SERVICES } from './config.js?v=0413r';
-import { buildCatalog, findEntry, defaultEntry, enginePlan, canAnswer } from './catalog.js?v=0413r';
-import { PROMPTS, PROMPT_CATEGORIES, searchPrompts } from './prompts.js?v=0413r';
-import { imageRequestBody, imageError, fileNameFor, imageIntent, IMAGE_MODELS, IMAGE_SIZES, sizeOf } from './images.js?v=0413r';
-import { proofFor } from './proof.js?v=0413r';
+} from './keys.js?v=0413s';
+import { SHARED_PROXY_URL, SHARED_MODEL, SITES, SCAN_SERVICES } from './config.js?v=0413s';
+import { buildCatalog, findEntry, defaultEntry, enginePlan, canAnswer } from './catalog.js?v=0413s';
+import { PROMPTS, PROMPT_CATEGORIES, searchPrompts } from './prompts.js?v=0413s';
+import { imageRequestBody, imageError, fileNameFor, imageIntent, IMAGE_MODELS, IMAGE_SIZES, sizeOf } from './images.js?v=0413s';
+import { proofFor } from './proof.js?v=0413s';
 // المكتبة اختيارية في التحميل: لو الملف مش منشور، الصفحة كلها تفضل شغالة.
-const libMod = await import('./library.js?v=0413r').catch(() => null);
+const libMod = await import('./library.js?v=0413s').catch(() => null);
 const loadLibrary = libMod ? libMod.loadLibrary : async () => ({ skills: [], animations: [], prompts: [], ok: false, errors: ['library-unavailable'] });
 const buildIndex = libMod ? libMod.buildIndex : () => [];
 const libSearch = libMod ? libMod.search : () => [];
 const kindLabel = libMod ? libMod.kindLabel : () => '';
 const codeItem = libMod ? libMod.codeItem : () => null;
 const itemLink = libMod ? libMod.itemLink : () => '';
-import { buildChain, nextCandidate, shouldRetry, failureLine } from './fallback.js?v=0413r';
-import { crewReviewPrompt, pickReviewer, crewSummary, crewHeadline } from './crew.js?v=0413r';
+import { buildChain, nextCandidate, shouldRetry, failureLine } from './fallback.js?v=0413s';
+import { crewReviewPrompt, pickReviewer, crewSummary, crewHeadline } from './crew.js?v=0413s';
 // ملف الفريق بيتحمّل بشكل اختياري: لو مش منشور، الصفحة كلها تفضل شغالة عادي.
-const teamMod = await import('./team.js?v=0413r').catch(() => null);
+const teamMod = await import('./team.js?v=0413s').catch(() => null);
 const TEAM_STEPS = teamMod ? teamMod.TEAM_STEPS : [];
 const unlockTeamApi = teamMod ? teamMod.unlockTeam : async () => ({ ok: false });
 const pickThree = teamMod ? teamMod.pickThree : () => [];
 const draftMessages = teamMod ? teamMod.draftMessages : () => [];
 const critiqueMessages = teamMod ? teamMod.critiqueMessages : () => [];
 const reviewMessages = teamMod ? teamMod.reviewMessages : () => [];
-import { isConfigured, applyProvider } from './remote.js?v=0413r';
-import { VERSIONS, CURRENT_VERSION } from './changelog.js?v=0413r';
+import { isConfigured, applyProvider } from './remote.js?v=0413s';
+import { VERSIONS, CURRENT_VERSION } from './changelog.js?v=0413s';
 
 /* ============ التخزين ============ */
 const KEY = 'aql.v1';
@@ -723,7 +723,7 @@ async function sendMessage(text) {
     c2.messages.push({ role: 'user', content: text, ts: ts2 });
     addMessageNode('user', text, ts2);
     save();
-    scanMessageNode('', 'image', 'فحص صورة/ملف: ارفع الملف على الخدمة اللي تختارها وارجعلي بالنتيجة.');
+    scanMessageNode('', 'image', 'فحص صورة: Hive Moderation هو الأول (لأنه أدق واحد في كشف الصور المولّدة بالذكاء الاصطناعي)، وبيشتغل من غير حساب ولا مفتاح — ترفع الصورة على طول. ارفع الملف على الخدمة اللي تختارها وارجعلي بالنتيجة.');
     const node = scanMessageNode('', 'file', 'نفس الحاجة للملفات:');
     const p = node.querySelector('.msg-body');
     const steps = document.createElement('p');
