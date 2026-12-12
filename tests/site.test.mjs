@@ -85,13 +85,21 @@ test('مفيش دالة مستخدمة من غير تعريف أو import', () =
   }
   // دوال الكائنات المختصرة: addMemory(text) { ... }
   for (const m of appJs.matchAll(/^\s{2,}(?:async\s+)?([A-Za-z_$][\w$]*)\s*\([^)]*\)\s*\{/gm)) declared.add(m[1]);
+  // باراميترات الدوال والـarrow functions بتتحسب معرّفة
+  for (const m of appJs.matchAll(/\(([^)]*)\)\s*=>/g)) {
+    for (const part of m[1].split(',')) { const n2 = part.trim().split('=')[0].trim(); if (n2) declared.add(n2); }
+  }
+  for (const m of appJs.matchAll(/function\s*[A-Za-z_$]*\s*\(([^)]*)\)/g)) {
+    for (const part of m[1].split(',')) { const n2 = part.trim().split('=')[0].trim(); if (n2) declared.add(n2); }
+  }
+  for (const m of appJs.matchAll(/(?:^|[^\w\$])([A-Za-z_$][\w\$]*)\s*=>/g)) declared.add(m[1]);
   const globals = new Set(['if', 'for', 'while', 'switch', 'catch', 'function', 'return', 'typeof', 'new', 'await', 'async', 'do', 'else', 'try', 'delete', 'void', 'in', 'of', 'case', 'throw', 'super', 'import', 'yield', 'var', 'let', 'const',
     'document', 'window', 'fetch', 'JSON', 'Math', 'Date', 'Number', 'String', 'Boolean', 'Array', 'Object', 'Promise', 'Map', 'Set', 'RegExp', 'Error',
     'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'requestAnimationFrame', 'queueMicrotask', 'structuredClone',
     'URL', 'URLSearchParams', 'TextDecoder', 'TextEncoder', 'AbortController', 'Blob', 'FileReader', 'FormData', 'Response', 'Request', 'Headers',
     'console', 'alert', 'confirm', 'prompt', 'crypto', 'localStorage', 'navigator', 'location', 'history', 'matchMedia',
     'speechSynthesis', 'SpeechSynthesisUtterance', 'webkitSpeechRecognition', 'SpeechRecognition', 'Intl', 'isNaN', 'parseInt', 'parseFloat',
-    'encodeURIComponent', 'decodeURIComponent', 'atob', 'btoa', 'ResizeObserver', 'IntersectionObserver', 'HTMLElement', 'Event', 'CustomEvent', 'Uint8Array']);
+    'encodeURIComponent', 'decodeURIComponent', 'createImageBitmap', 'FileReader', 'btoa', 'atob', 'atob', 'btoa', 'ResizeObserver', 'IntersectionObserver', 'HTMLElement', 'Event', 'CustomEvent', 'Uint8Array']);
   const calls = new Set();
   for (const m of code.matchAll(/(^|[^.\w$])([A-Za-z_$][\w$]*)\s*\(/g)) {
     const name = m[2];
