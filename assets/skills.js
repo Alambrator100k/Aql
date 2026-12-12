@@ -252,6 +252,135 @@ export function createSkills(ctx) {
       }
     },
     {
+      id: 'password',
+      title: 'كلمة سر قوية',
+      desc: 'بتولّد كلمة سر عشوائية حقيقية (crypto) أو بتقيس قوة كلمة انت كتبتها.',
+      example: '18',
+      run(arg) {
+        const raw = typeof arg === 'string' ? arg.trim() : String(arg.length || '');
+        const n = parseInt(normalizeDigits(raw), 10);
+        if (n >= 8 && n <= 64) {
+          const sets = ['abcdefghijkmnopqrstuvwxyz', 'ABCDEFGHJKLMNPQRSTUVWXYZ', '23456789', '!@#$%^&*-_=+?'];
+          const all = sets.join('');
+          const pick = set => set[crypto.getRandomValues(new Uint32Array(1))[0] % set.length];
+          let out = sets.map(pick).join('');
+          while (out.length < n) out += pick(all);
+          const arr = out.split('');
+          for (let i = arr.length - 1; i > 0; i--) {
+            const j = crypto.getRandomValues(new Uint32Array(1))[0] % (i + 1);
+            [arr[i], arr[j]] = [arr[j], arr[i]];
+          }
+          return { ok: true, text: `كلمة سر ${n} حرف: ${arr.join('')}\n(اتولدت على جهازك، متخزنة فيش مكان غير الشات المحلي)` };
+        }
+        if (!raw) throw new Error('اكتب طول كلمة السر، مثال: 18');
+        let score = 0;
+        if (raw.length >= 12) score += 2; else if (raw.length >= 8) score += 1;
+        if (/[a-z]/.test(raw)) score++;
+        if (/[A-Z]/.test(raw)) score++;
+        if (/[0-9]/.test(raw)) score++;
+        if (/[^a-zA-Z0-9]/.test(raw)) score++;
+        const label = score >= 6 ? 'قوية' : score >= 4 ? 'متوسطة' : 'ضعيفة';
+        return { ok: true, text: `قوة «${raw}»: ${label} (${score}/6). الطول ${raw.length}.` };
+      }
+    },
+    {
+      id: 'dates',
+      title: 'حساب تواريخ',
+      desc: 'فرق بين تاريخين، أو تاريخ بعد عدد أيام. الشكل: 2026-12-12 to 2027-01-15 أو 2026-12-12 +45',
+      example: '2026-12-12 to 2027-01-15',
+      run(arg) {
+        const s = normalizeDigits(typeof arg === 'string' ? arg : (arg.value || '')).trim();
+        const D = (y, m, d) => new Date(Date.UTC(y, m - 1, d));
+        const parse = t => { const m = t.match(/(\d{4})[-/](\d{1,2})[-/](\d{1,2})/); return m ? D(+m[1], +m[2], +m[3]) : null; };
+        const dates = s.match(/\d{4}[-/]\d{1,2}[-/]\d{1,2}/g) || [];
+        if (dates.length >= 2) {
+          const a = parse(dates[0]), b = parse(dates[1]);
+          const days = Math.round((b - a) / 86400000);
+          return { ok: true, text: `من ${dates[0]} لـ${dates[1]}: ${Math.abs(days)} يوم${days < 0 ? ' (التاريخ التاني قبل الأول)' : ''}` };
+        }
+        const plus = s.match(/(\d{4}[-/]\d{1,2}[-/]\d{1,2})\s*([+-])\s*(\d+)/);
+        if (plus) {
+          const base = parse(plus[1]);
+          const n = parseInt(plus[3], 10) * (plus[2] === '-' ? -1 : 1);
+          const t = new Date(base.getTime() + n * 86400000);
+          return { ok: true, text: `${plus[1]} ${plus[2]} ${Math.abs(n)} يوم = ${t.toISOString().slice(0, 10)} (${AR_DAYS[t.getUTCDay()]})` };
+        }
+        throw new Error('اكتب تاريخين: 2026-12-12 to 2027-01-15، أو تاريخ وعدد أيام: 2026-12-12 +45');
+      }
+    },
+    {
+      id: 'url',
+      title: 'تحليل لينك',
+      desc: 'بيفكك اللينك ويقول علامات الشك (IP، @، نطاق طويل، بورت غريب) بدون ما يفتحه.',
+      example: 'http://192.168.1.5:8080/login?u=a@b.com',
+      run(arg) {
+        const raw = (typeof arg === 'string' ? arg : (arg.url || '')).trim();
+        if (!raw) throw new Error('اكتب اللينك');
+        const withProto = /^[a-z]+:\/\//i.test(raw) ? raw : 'http://' + raw;
+        let u;
+        try { u = new URL(withProto); } catch (e) { throw new Error('اللينك مش صالح'); }
+        const flags = [];
+        if (/^\d{1,3}(\.\d{1,3}){3}$/.test(u.hostname)) flags.push('المضيف عنوان IP مش اسم نطاق');
+        if (raw.includes('@')) flags.push('فيه @ في اللينك — ممكن يخفي النطاق الحقيقي');
+        if (u.hostname.split('.').length > 4) flags.push('عدد نطاقات فرعي كبير');
+        if (u.port && !['80', '443', ''].includes(u.port)) flags.push('بورت غير معتاد: ' + u.port);
+        if (u.protocol === 'http:') flags.push('من غير تشفير (http)');
+        if (/xn--/i.test(u.hostname)) flags.push('نطاق بحروف مش لاتينية (punycode)');
+        if (u.hostname.length > 30) flags.push('اسم النطاق طويل');
+        const q = [...u.searchParams.keys()];
+        return {
+          ok: true,
+          text: `المضيف: ${u.hostname}\nالمسار: ${u.pathname || '/'}\nبارامترات: ${q.length ? q.join(', ') : 'مفيش'}\n` +
+                (flags.length ? 'علامات تستاهل شك:\n- ' + flags.join('\n- ') : 'مفيش علامات شكلية واضحة (ده مش معناه إنه آمن)')
+        };
+      }
+    },
+    {
+      id: 'color',
+      title: 'تحويل ألوان',
+      desc: 'بين hex و rgb و hsl. مثال: #e6c076 أو 230,192,118',
+      example: '#e6c076',
+      run(arg) {
+        const raw = (typeof arg === 'string' ? arg : (arg.value || '')).trim();
+        let r, g, b;
+        const hex = raw.match(/^#?([0-9a-f]{6})$/i);
+        const rgb = raw.match(/(\d{1,3})\D+(\d{1,3})\D+(\d{1,3})/);
+        if (hex) { r = parseInt(hex[1].slice(0, 2), 16); g = parseInt(hex[1].slice(2, 4), 16); b = parseInt(hex[1].slice(4, 6), 16); }
+        else if (rgb) { r = +rgb[1]; g = +rgb[2]; b = +rgb[3]; }
+        else throw new Error('اكتب لون بالشكل #e6c076 أو 230,192,118');
+        if ([r, g, b].some(v => v < 0 || v > 255)) throw new Error('قيم RGB من ٠ لـ٢٥٥');
+        const toHex = v => v.toString(16).padStart(2, '0');
+        const rn = r / 255, gn = g / 255, bn = b / 255;
+        const max = Math.max(rn, gn, bn), min = Math.min(rn, gn, bn);
+        const l = (max + min) / 2;
+        let h = 0, sat = 0;
+        if (max !== min) {
+          const d = max - min;
+          sat = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+          if (max === rn) h = ((gn - bn) / d + (gn < bn ? 6 : 0));
+          else if (max === gn) h = (bn - rn) / d + 2;
+          else h = (rn - gn) / d + 4;
+          h *= 60;
+        }
+        return { ok: true, text: `#${toHex(r)}${toHex(g)}${toHex(b)}\nrgb(${r}, ${g}, ${b})\nhsl(${Math.round(h)}, ${Math.round(sat * 100)}%, ${Math.round(l * 100)}%)` };
+      }
+    },
+    {
+      id: 'json',
+      title: 'فحص JSON',
+      desc: 'بيتحقق من صحة JSON وبيعد مفاتيحه، وبيطلعه منسق.',
+      example: '{"a":1,"b":[2,3]}',
+      run(arg) {
+        const raw = (typeof arg === 'string' ? arg : (arg.text || '')).trim();
+        if (!raw) throw new Error('الصق JSON');
+        let obj;
+        try { obj = JSON.parse(raw); } catch (e) { throw new Error('JSON غلط: ' + e.message); }
+        const count = o => Array.isArray(o) ? o.reduce((n, x) => n + count(x), 0) : (o && typeof o === 'object' ? Object.keys(o).reduce((n, k) => n + 1 + count(o[k]), 0) : 0);
+        const pretty = JSON.stringify(obj, null, 2);
+        return { ok: true, text: `صالح ✓ — ${count(obj)} مفتاح\n\n${pretty.slice(0, 1200)}${pretty.length > 1200 ? '\n…' : ''}` };
+      }
+    },
+    {
       id: 'prompt',
       title: 'دور في البرومتات',
       desc: 'بيدور في مكتبة البرومتات الجاهزة.',
