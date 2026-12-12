@@ -62,3 +62,41 @@ test('الملفات الأساسية موجودة', () => {
     assert.ok(read(f).length > 100, 'ملف فاضي أو ناقص: ' + f);
   }
 });
+
+test('مفيش دالة مستخدمة من غير تعريف أو import', () => {
+  // بنشيل النصوص والتعليقات عشان نفحص الأسماء بس
+  const code = appJs
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/\/\/[^\n]*/g, '')
+    .replace(/'(?:[^'\\]|\\.)*'/g, "''")
+    .replace(/"(?:[^"\\]|\\.)*"/g, '""')
+    .replace(/`(?:[^`\\]|\\.)*`/g, '``');
+  const imported = new Set();
+  for (const m of appJs.matchAll(/import\s*\{([^}]+)\}\s*from/g)) {
+    for (const part of m[1].split(',')) {
+      const name = part.trim().split(/\s+as\s+/).pop().trim();
+      if (name) imported.add(name);
+    }
+  }
+  const declared = new Set([...appJs.matchAll(/function\s+([A-Za-z_$][\w$]*)/g)].map(m => m[1]));
+  for (const m of appJs.matchAll(/(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=/g)) declared.add(m[1]);
+  for (const m of appJs.matchAll(/(?:const|let|var)\s*\{([^}]+)\}\s*=/g)) {
+    for (const part of m[1].split(',')) declared.add(part.trim().split(':').pop().trim());
+  }
+  // دوال الكائنات المختصرة: addMemory(text) { ... }
+  for (const m of appJs.matchAll(/^\s{2,}(?:async\s+)?([A-Za-z_$][\w$]*)\s*\([^)]*\)\s*\{/gm)) declared.add(m[1]);
+  const globals = new Set(['if', 'for', 'while', 'switch', 'catch', 'function', 'return', 'typeof', 'new', 'await', 'async', 'do', 'else', 'try', 'delete', 'void', 'in', 'of', 'case', 'throw', 'super', 'import', 'yield', 'var', 'let', 'const',
+    'document', 'window', 'fetch', 'JSON', 'Math', 'Date', 'Number', 'String', 'Boolean', 'Array', 'Object', 'Promise', 'Map', 'Set', 'RegExp', 'Error',
+    'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'requestAnimationFrame', 'queueMicrotask', 'structuredClone',
+    'URL', 'URLSearchParams', 'TextDecoder', 'TextEncoder', 'AbortController', 'Blob', 'FileReader', 'FormData', 'Response', 'Request', 'Headers',
+    'console', 'alert', 'confirm', 'prompt', 'crypto', 'localStorage', 'navigator', 'location', 'history', 'matchMedia',
+    'speechSynthesis', 'SpeechSynthesisUtterance', 'webkitSpeechRecognition', 'SpeechRecognition', 'Intl', 'isNaN', 'parseInt', 'parseFloat',
+    'encodeURIComponent', 'decodeURIComponent', 'atob', 'btoa', 'ResizeObserver', 'IntersectionObserver', 'HTMLElement', 'Event', 'CustomEvent', 'Uint8Array']);
+  const calls = new Set();
+  for (const m of code.matchAll(/(^|[^.\w$])([A-Za-z_$][\w$]*)\s*\(/g)) {
+    const name = m[2];
+    if (!globals.has(name)) calls.add(name);
+  }
+  const missing = [...calls].filter(n => !declared.has(n) && !imported.has(n));
+  assert.deepEqual(missing, [], 'دوال مستخدمة من غير تعريف: ' + missing.join(', '));
+});

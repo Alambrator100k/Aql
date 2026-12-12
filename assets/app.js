@@ -11,6 +11,7 @@ import { PROMPTS, PROMPT_CATEGORIES, searchPrompts } from './prompts.js?v=0412e'
 import { buildImageUrl, imageError, fileNameFor, imageIntent, IMAGE_MODELS, IMAGE_SIZES, sizeOf } from './images.js?v=0412e';
 import { buildChain, nextCandidate, shouldRetry, failureLine } from './fallback.js?v=0412e';
 import { crewReviewPrompt, pickReviewer, crewSummary, crewHeadline } from './crew.js?v=0412e';
+import { isConfigured, applyProvider } from './remote.js?v=0412e';
 import { VERSIONS, CURRENT_VERSION } from './changelog.js?v=0412e';
 
 /* ============ التخزين ============ */
