@@ -1,19 +1,20 @@
-import { MODELS, LocalEngine, RemoteEngine } from './engines.js?v=0413e';
-import { createSkills } from './skills.js?v=0413e';
-import { detectSkill, fallbackReply } from './router.js?v=0413e';
+import { MODELS, LocalEngine, RemoteEngine } from './engines.js?v=0413f';
+import { createSkills } from './skills.js?v=0413f';
+import { detectSkill, fallbackReply } from './router.js?v=0413f';
 import {
   KEY_PROVIDERS, provider as keyProvider, maskKey, validateEntry, makeEntry,
   upsertKey, removeKey, keysByScope, activeKey, describeActive, engineConfigFromKey, testKey, resolveEngine, modelsFor
-} from './keys.js?v=0413e';
-import { SHARED_PROXY_URL, SHARED_MODEL } from './config.js?v=0413e';
-import { buildCatalog, findEntry, defaultEntry, enginePlan, canAnswer } from './catalog.js?v=0413e';
-import { PROMPTS, PROMPT_CATEGORIES, searchPrompts } from './prompts.js?v=0413e';
-import { buildImageUrl, imageError, fileNameFor, imageIntent, IMAGE_MODELS, IMAGE_SIZES, sizeOf, hasArabic, translationPrompt, cleanPrompt } from './images.js?v=0413e';
-import { buildChain, nextCandidate, shouldRetry, failureLine } from './fallback.js?v=0413e';
-import { crewReviewPrompt, pickReviewer, crewSummary, crewHeadline } from './crew.js?v=0413e';
-import { passwordOk, pickThree, draftMessages, critiqueMessages, reviewMessages, TEAM_STEPS } from './team.js?v=0413e';
-import { isConfigured, applyProvider } from './remote.js?v=0413e';
-import { VERSIONS, CURRENT_VERSION } from './changelog.js?v=0413e';
+} from './keys.js?v=0413f';
+import { SHARED_PROXY_URL, SHARED_MODEL } from './config.js?v=0413f';
+import { buildCatalog, findEntry, defaultEntry, enginePlan, canAnswer } from './catalog.js?v=0413f';
+import { PROMPTS, PROMPT_CATEGORIES, searchPrompts } from './prompts.js?v=0413f';
+import { imageRequestBody, imageError, fileNameFor, imageIntent, IMAGE_MODELS, IMAGE_SIZES, sizeOf } from './images.js?v=0413f';
+import { proofFor } from './proof.js?v=0413f';
+import { buildChain, nextCandidate, shouldRetry, failureLine } from './fallback.js?v=0413f';
+import { crewReviewPrompt, pickReviewer, crewSummary, crewHeadline } from './crew.js?v=0413f';
+import { passwordOk, pickThree, draftMessages, critiqueMessages, reviewMessages, TEAM_STEPS } from './team.js?v=0413f';
+import { isConfigured, applyProvider } from './remote.js?v=0413f';
+import { VERSIONS, CURRENT_VERSION } from './changelog.js?v=0413f';
 
 /* ============ التخزين ============ */
 const KEY = 'aql.v1';
@@ -1414,42 +1415,37 @@ function openImageDialog(prompt = '') {
   dlg.showModal();
 }
 
+async function cropToRatio(blob, sizeId) {
+  if (sizeId === 'square') return blob;
+  const ratio = sizeId === 'portrait' ? 9 / 16 : 16 / 9;
+  try {
+    const bmp = await createImageBitmap(blob);
+    const w = bmp.width, h = bmp.height;
+    let cw = w, ch = Math.round(w / ratio);
+    if (ch > h) { ch = h; cw = Math.round(h * ratio); }
+    const canvas = document.createElement('canvas');
+    canvas.width = cw; canvas.height = ch;
+    canvas.getContext('2d').drawImage(bmp, Math.round((w - cw) / 2), Math.round((h - ch) / 2), cw, ch, 0, 0, cw, ch);
+    const outBlob = await new Promise(r => canvas.toBlob(b => r(b || blob), 'image/jpeg', 0.92));
+    return outBlob || blob;
+  } catch (e) {
+    return blob;
+  }
+}
+
 async function generateImage() {
   const raw = ($('#imgPrompt').value || '').trim();
-  const model = ($('#imgModel') || {}).value || 'flux';
+  const model = ($('#imgModel') || {}).value || IMAGE_MODELS[0].id;
   const on = $('#imgSizes .chipbtn.is-on');
-  const size = sizeOf(on ? on.dataset.size : 'square');
-  const seed = Math.floor(Math.random() * 999983);
+  const sizeId = on ? on.dataset.size : 'square';
   const status = $('#imgStatus');
   const out = $('#imgOut');
   const img = $('#imgResult');
   const btn = $('#btnImgGo');
 
-  let prompt = raw;
-  let translated = '';
-  if (hasArabic(raw)) {
-    status.className = 'hint';
-    status.textContent = 'بترجم الوصف للإنجليزي الأول…';
-    const tries = [
-      findEntry(catalog, state.settings.activeModelId),
-      findEntry(catalog, 'proxy:' + SHARED_MODEL),
-      defaultEntry(catalog, SHARED_MODEL)
-    ].filter(Boolean);
-    for (const entry of tries) {
-      try {
-        const r = await askWith(entry, [
-          { role: 'system', content: 'انت مترجم وصفي دقيق. بتترجم وصف الصور للإنجليزي من غير شرح.' },
-          { role: 'user', content: translationPrompt(raw) }
-        ], 200);
-        const en = cleanPrompt(r.text || '');
-        if (en && !hasArabic(en)) { prompt = en; translated = en; break; }
-      } catch (e) { /* جرّب الموديل اللي بعده */ }
-    }
-  }
-
-  let url;
+  let body;
   try {
-    url = buildImageUrl({ prompt, model, width: size.w, height: size.h, seed });
+    body = imageRequestBody({ prompt: raw, model, aspect: sizeId });
   } catch (e) {
     status.className = 'hint bad';
     status.textContent = e.message;
@@ -1457,40 +1453,56 @@ async function generateImage() {
   }
 
   status.className = 'hint';
-  status.textContent = (translated ? 'الوصف اللي اتبعت: ' + translated + ' — ' : '') + 'بشتغل على الصورة… ممكن تاخد لحد ٣٠ ثانية.';
+  status.textContent = 'بشتغل على الصورة على Workers AI… ممكن تاخد لحد ٣٠ ثانية.';
   out.hidden = true;
   if (btn) btn.disabled = true;
   try {
-    const res = await fetch(url);
+    const base = String(SHARED_PROXY_URL || '').replace(/\/+$/, '');
+    if (!base) throw new Error('البروكسي مش متظبط');
+    const origin = new URL(base).origin;
+    const proof = await proofFor(base);
+    const res = await fetch(origin + '/v1/images', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...(proof ? { 'X-Aql-Proof': proof } : {}) },
+      body: JSON.stringify(body)
+    });
     if (!res.ok) {
-      const t = await res.text().catch(() => '');
-      const info = imageError(res.status, t);
+      let msg = 'توليد الصورة فشل (' + res.status + ').';
+      try {
+        const j = await res.json();
+        if (j && j.error && j.error.message) msg = j.error.message;
+      } catch (e) { /* مش JSON */ }
       status.className = 'hint bad';
-      status.textContent = info.message;
+      status.textContent = msg;
       return;
     }
     const blob = await res.blob();
-    if (!String(blob.type).startsWith('image/') || blob.size < 1500) {
+    if (!String(blob.type).startsWith('image/')) {
       status.className = 'hint bad';
-      status.textContent = 'الخدمة رجّعت حاجة مش صورة. جرّب تاني.';
+      status.textContent = 'البروكسي رجّع حاجة مش صورة. جرّب تاني.';
       return;
     }
-    const name = fileNameFor(prompt, seed);
-    img.src = URL.createObjectURL(blob);
-    img.alt = prompt;
+    const usedModel = res.headers.get('X-Image-Model') || body.model;
+    const sentPrompt = res.headers.get('X-Image-Prompt-En') || '';
+    const cropped = await cropToRatio(blob, sizeId);
+    const name = fileNameFor(raw, Math.floor(Math.random() * 999983));
+    img.src = URL.createObjectURL(cropped);
+    img.alt = raw;
     out.hidden = false;
-    lastImage = { url, name };
-    status.textContent = 'جاهزة · ' + Math.round(blob.size / 1024) + ' كيلوبايت · Pollinations/' + model +
-      (translated ? ' · الوصف: ' + translated : '') + ' · تقدر تنزّلها تحت.';
+    lastImage = { blob: cropped, name };
+    const parts = ['جاهزة · ' + usedModel, Math.round(cropped.size / 1024) + ' كيلوبايت'];
+    if (sizeId !== 'square') parts.push('اتقص على المقاس في المتصفح (الموديل بيرجّع ١٠٢٤×١٠٢٤)');
+    if (sentPrompt) parts.push('الوصف الإنجليزي: ' + sentPrompt);
+    status.textContent = parts.join(' · ');
     const chat = currentChat();
-    chat.messages.push({ role: 'assistant', content: 'صورة: ' + raw, ts: Date.now(), image: { url, prompt: raw, sent: prompt, name } });
+    chat.messages.push({ role: 'assistant', content: 'صورة: ' + raw, ts: Date.now(), image: { url: img.src, prompt: raw, sent: sentPrompt, name, model: usedModel } });
     save(); renderChats();
     const node = addMessageNode('bot', 'صورة: ' + raw, Date.now());
-    appendImageTo(node, { url, prompt: raw, name });
+    appendImageTo(node, { url: img.src, prompt: raw, name });
     scrollBottom();
   } catch (e) {
     status.className = 'hint bad';
-    status.textContent = 'الطلب فشل — يمكن الشبكة قطعت. جرّب تاني.';
+    status.textContent = 'الطلب فشل — ' + ((e && e.message) || 'يمكن الشبكة قطعت') + '. جرّب تاني.';
   } finally {
     if (btn) btn.disabled = false;
   }
@@ -1500,7 +1512,16 @@ if ($('#btnImage')) $('#btnImage').addEventListener('click', () => openImageDial
 if ($('#btnImgClose')) $('#btnImgClose').addEventListener('click', () => el.dlgImage.close());
 if ($('#btnImgGo')) $('#btnImgGo').addEventListener('click', generateImage);
 if ($('#btnImgDownload')) $('#btnImgDownload').addEventListener('click', () => {
-  if (lastImage) downloadImage(lastImage.url, lastImage.name, $('#btnImgDownload'));
+  if (!lastImage) return;
+  if (lastImage.blob) {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(lastImage.blob);
+    a.download = lastImage.name || 'aql-image.jpg';
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+  } else if (lastImage.url) {
+    downloadImage(lastImage.url, lastImage.name, $('#btnImgDownload'));
+  }
 });
 
 el.mic.addEventListener('click', startMic);
