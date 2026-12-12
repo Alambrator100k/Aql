@@ -19,7 +19,10 @@ export const PROVIDERS = {
   groq: {
     base: 'https://api.groq.com/openai/v1',
     env: 'GROQ_API_KEY',
-    models: ['openai/gpt-oss-120b', 'openai/gpt-oss-20b', 'llama-3.3-70b-versatile', 'llama-3.1-8b-instant']
+    // اتأكدنا من الأسماء على مزود Groq نفسه يوم ١٢ ديسمبر ٢٠٢٦: gpt-oss-20b ردّ فعلًا،
+    // وllama-3.3-70b-versatile وllama-3.1-8b-instant بيرجعوا 404 model_not_found
+    // رغم إنهم مكتوبين في التوثيق — عشان كده كل اسم هنا لازم يتجرب على المزود مش على الورق.
+    models: ['openai/gpt-oss-20b', 'openai/gpt-oss-120b']
   },
   gemini: {
     base: 'https://generativelanguage.googleapis.com/v1beta/openai',
