@@ -19,15 +19,18 @@ const libSearch = libMod ? libMod.search : () => [];
 const kindLabel = libMod ? libMod.kindLabel : () => '';
 const itemLink = libMod ? libMod.itemLink : () => '';
 import { buildChain, nextCandidate, shouldRetry, failureLine } from './fallback.js?v=0414a';
-import { crewReviewPrompt, pickReviewer, crewSummary, crewHeadline } from './crew.js?v=0414a';
+import { crewHeadline } from './crew.js?v=0414a';
 // ملف الفريق بيتحمّل بشكل اختياري: لو مش منشور، الصفحة كلها تفضل شغالة عادي.
-const teamMod = await import('./team.js?v=0414a').catch(() => null);
+const teamMod = await import('./team.js?v=0414g').catch(() => null);
 const TEAM_STEPS = teamMod ? teamMod.TEAM_STEPS : [];
 const unlockTeamApi = teamMod ? teamMod.unlockTeam : async () => ({ ok: false });
-const pickThree = teamMod ? teamMod.pickThree : () => [];
-const draftMessages = teamMod ? teamMod.draftMessages : () => [];
-const critiqueMessages = teamMod ? teamMod.critiqueMessages : () => [];
-const reviewMessages = teamMod ? teamMod.reviewMessages : () => [];
+const pickTeam = teamMod ? teamMod.pickTeam : () => [];
+const messagesForStage = teamMod ? teamMod.messagesForStage : () => [];
+const chooseJudge = teamMod ? teamMod.chooseJudge : () => ({});
+const unchangedPosition = teamMod ? teamMod.unchangedPosition : () => false;
+const verifiedProxyModels = teamMod ? teamMod.verifiedProxyModels : () => [];
+const OBSERVED_PROXY_MODELS = ['groq/openai/gpt-oss-20b', 'groq/openai/gpt-oss-120b', 'gemini/gemini-3.5-flash-lite', 'cohere/command-a-03-2025', 'cohere/command-r-plus-08-2024'];
+const PROVIDER_NAMES = {cf:'Cloudflare Workers AI',gemini:'Gemini', groq:'Groq', cohere:'Cohere', deepseek:'DeepSeek', openrouter:'OpenRouter', cerebras:'Cerebras', mistral:'Mistral'};
 import { isConfigured, applyProvider } from './remote.js?v=0414a';
 import { VERSIONS, CURRENT_VERSION } from './changelog.js?v=0414a';
 
@@ -295,7 +298,15 @@ async function loadProxyModels() {
     const res = await fetch(origin + '/health', { method: 'GET' });
     if (!res.ok) return [];
     const j = await res.json();
-    return Array.isArray(j.models) ? j.models : [];
+    const verified = verifiedProxyModels(j, OBSERVED_PROXY_MODELS);
+    const upcoming = $('#modelAvailability');
+    if (upcoming) {
+      const pending = Array.isArray(j.models) ? j.models.filter(m => !verified.includes(m)) : [];
+      const deepseek = pending.some(m => typeof m === 'string' && m.toLowerCase().includes('deepseek'));
+      upcoming.hidden = !pending.length;
+      upcoming.textContent = deepseek ? 'DeepSeek وموديلات تانية قيد التحقق.' : 'في موديلات إضافية قيد التحقق.';
+    }
+    return verified;
   } catch (e) {
     return [];
   }
@@ -306,22 +317,41 @@ function refreshCatalog() {
     localSupported: !!localSupport.ok,
     localModels: MODELS,
     proxyModels,
-    ownEntries: keysByScope(state.keys, 'private')
+    ownEntries: keysByScope(state.keys, 'private').filter(k => k.lastTest?.ok)
   });
   renderModelPicker();
+}
+
+function providerGroup(entry) {
+  if (entry.source === 'local') return 'محلي على جهازك';
+  const own = entry.source === 'own' && state.keys.find(k => k.id === entry.keyId);
+  const id = own ? own.provider : entry.model.split('/')[0];
+  return (PROVIDER_NAMES[id] || id || 'مزود آخر') + (own ? ' · مفتاحك' : '');
+}
+
+function populateModelSelect(sel, entries) {
+  sel.replaceChildren();
+  const groups = new Map();
+  for (const entry of entries) {
+    const group = providerGroup(entry);
+    if (!groups.has(group)) {
+      const optgroup = document.createElement('optgroup');
+      optgroup.label = group;
+      sel.appendChild(optgroup);
+      groups.set(group, optgroup);
+    }
+    const o = document.createElement('option');
+    o.value = entry.id;
+    o.textContent = entry.label;
+    groups.get(group).appendChild(o);
+  }
 }
 
 function renderModelPicker() {
   const sel = $('#modelPick');
   if (!sel) return;
   const prev = state.settings.activeModelId;
-  sel.innerHTML = '';
-  for (const e of catalog) {
-    const o = document.createElement('option');
-    o.value = e.id;
-    o.textContent = e.label;
-    sel.appendChild(o);
-  }
+  populateModelSelect(sel, catalog);
   const active = findEntry(catalog, prev) || defaultEntry(catalog, SHARED_MODEL);
   if (active) {
     state.settings.activeModelId = active.id;
@@ -655,7 +685,7 @@ function renderThread() {
     if (m.image) appendImageTo(node, m.image);
     if (m.upload) appendUpload(node, m.upload);
     if (m.crew) bodyEl.appendChild(crewCards(m.crew));
-    if (m.team) bodyEl.appendChild(teamCards(m.team));
+    if (m.team) bodyEl.appendChild(teamCards(m.team, false, opinion => continueTeam(chat, m, opinion)));
   }
   scrollBottom();
 }
@@ -1564,6 +1594,7 @@ function keyCard(k) {
     test.textContent = 'بجرّب…';
     const res = await testKey(k);
     k.lastTest = { ok: res.ok, message: res.message, at: Date.now() };
+    refreshCatalog();
     save();
     renderKeyManager();
     const out = $('#kfOut');
@@ -1685,47 +1716,20 @@ $('#modelPick').addEventListener('change', async ev => {
   }
 });
 
+const TEAM_SELECTORS = ['#cmpA', '#cmpB', '#cmpRewrite', '#cmpRev'];
 function openCompare() {
-  const a = $('#cmpA');
-  const b = $('#cmpB');
-  const rev = $('#cmpRev');
-  const usable = catalog.filter(e => e.source !== 'local' || (engine && engine.kind === 'local' && engine.ready));
-  if (usable.length < 2) {
-    const out = $('#cmpOut');
-    out.hidden = false;
-    out.className = 'bad';
-    out.textContent = 'المقارنة محتاجة موديلين متاحين. لو المحرك المحلي مش محمّل، ضيف مفتاحك أو استخدم المفاتيح الجاهزة.';
-    el.dlgCompare.showModal();
-    return;
+  const usable = catalog.filter(e => e.source === 'proxy' || (e.source === 'own' && state.keys.some(k => k.id === e.keyId && k.lastTest?.ok)));
+  const defaults = pickTeam(usable, [SHARED_MODEL, 'cohere/command-a-03-2025', 'groq/openai/gpt-oss-20b', 'cohere/command-r-plus-08-2024']);
+  for (let i = 0; i < TEAM_SELECTORS.length; i++) {
+    const sel = $(TEAM_SELECTORS[i]);
+    if (!sel) continue;
+    populateModelSelect(sel, usable);
+    if (i === 3) { const auto = new Option('تلقائي حسب نوع السؤال', 'auto'); sel.prepend(auto); sel.value = 'auto'; }
+    else if (defaults[i]) sel.value = defaults[i].id;
   }
-  for (const sel of [a, b]) {
-    sel.innerHTML = '';
-    for (const e of usable) {
-      const o = document.createElement('option');
-      o.value = e.id;
-      o.textContent = e.label;
-      sel.appendChild(o);
-    }
-  }
-  const three = pickThree(catalog);
-  a.value = usable[0].id;
-  b.value = usable[1].id;
-  if (rev) {
-    rev.innerHTML = '';
-    for (const e of usable) {
-      const o = document.createElement('option');
-      o.value = e.id;
-      o.textContent = e.label;
-      rev.appendChild(o);
-    }
-    if (three[2]) rev.value = three[2].id;
-    else {
-      const pick = pickReviewer(usable.map(e => ({ id: e.id, source: e.source })), a.value, b.value);
-      rev.value = (pick && pick.id) || a.value;
-    }
-  }
-  $('#cmpOut').hidden = true;
-  if ($('#teamSteps')) { $('#teamSteps').hidden = true; $('#teamSteps').innerHTML = ''; }
+  $('#btnRunCompare').disabled = !defaults.length;
+  $('#cmpOut').hidden = !!defaults.length;
+  if (!defaults.length) $('#cmpOut').textContent = 'مفيش موديل سحابي مُجرَّب متاح للفريق دلوقتي.';
   renderTeamGate();
   el.dlgCompare.showModal();
 }
@@ -1785,90 +1789,140 @@ function teamStepCard(n, label, model, text, error) {
   return card;
 }
 
-function teamCards(team) {
-  const wrap = document.createElement('div');
-  wrap.className = 'team-flow';
-  for (const st of (team && team.steps) || []) {
-    wrap.appendChild(teamStepCard(st.n, st.label, st.model, st.text, st.error));
+function teamCards(team, open = false, addOpinion = null) {
+  const details = document.createElement('details');
+  const summary = document.createElement('summary');
+  summary.textContent = 'شوف سلسلة الفريق (' + (team?.steps?.length || 0) + ' رسائل)';
+  details.open = open;
+  const flow = document.createElement('div');
+  flow.className = 'team-flow';
+  for (const st of team?.steps || []) flow.appendChild(teamStepCard(st.n, st.label, st.model, st.text, st.error));
+  details.append(summary, flow);
+  if (addOpinion && teamUnlocked()) {
+    const form = document.createElement('form');
+    form.className = 'team-opinion';
+    const input = document.createElement('input');
+    input.type = 'text'; input.maxLength = 1000; input.placeholder = 'ضيف رأيك للنقاش'; input.setAttribute('aria-label','رأيك في نقاش الفريق');
+    const button = document.createElement('button');
+    button.type = 'submit'; button.className = 'chipbtn'; button.textContent = 'ضيف رأيك';
+    const status = document.createElement('span'); status.setAttribute('role','status');
+    form.append(input,button,status);
+    form.addEventListener('submit', ev => {ev.preventDefault(); if (!input.value.trim()) return; const notice=addOpinion(input.value.trim()); status.textContent=notice || ''; if (!notice || notice.startsWith('رأيك هيدخل')) input.value='';});
+    details.append(form);
   }
-  return wrap;
+  return details;
+}
+
+async function runTeamModel(entry, messages) {
+  const plan = enginePlan(entry, state, SHARED_PROXY_URL);
+  if (!plan || plan.kind !== 'remote') throw new Error('الموديل مش متاح');
+  const realBase = entry.source === 'proxy' ? SHARED_PROXY_URL : plan.base;
+  const proxy = entry.source === 'proxy';
+  const proof = proxy ? await proofFor(realBase) : null;
+  const res = await fetch(realBase.replace(/\/+$/, '') + '/chat/completions', {
+    method:'POST', signal:AbortSignal.timeout(70000),
+    headers:{'Content-Type':'application/json', ...(proof ? {'X-Aql-Proof':proof} : {}), ...(!proxy && plan.key ? {'Authorization':'Bearer ' + plan.key} : {})},
+    body:JSON.stringify({model:plan.model, messages, stream:false, max_tokens:950, ...(proxy ? {pin:true} : {})})
+  });
+  if (!res.ok) throw new Error(res.status === 429 ? 'وصل لحد الاستخدام' : 'المزوّد رجع خطأ ' + res.status);
+  const j = await res.json();
+  const text = j.choices?.[0]?.message?.content;
+  if (typeof text !== 'string' || !text.trim()) throw new Error('الموديل مرجعش إجابة');
+  const actual = res.headers.get('X-Aql-Model-Used');
+  if (actual && proxy && actual !== plan.model) throw new Error('الموديل اللي رد مختلف عن المطلوب');
+  return {text:text.trim(), model:actual || (proxy ? plan.model : providerGroup(entry) + ' / ' + (j.model || plan.model))};
+}
+
+function continueTeam(chat, saved, opinion) {
+  if (!teamUnlocked()) return 'افتح الفريق الأول.';
+  if (engineBusy) return 'استنى الرد الحالي يخلص.';
+  const picks = saved.team.seats?.map(id => findEntry(catalog,id));
+  if (!picks || picks.some(e=>!e)) return 'بعض موديلات النقاش مش متاحة دلوقتي.';
+  const reopen = {...saved.team, steps:[...saved.team.steps, opinionTurn(opinion)]};
+  playTeam(chat, reopen, picks, true);
+  return '';
+}
+
+function opinionTurn(text) { return {id:'opinion',round:0,n:'+',label:'مداخلتك',model:'أيمن',text}; }
+
+async function playTeam(chat, team, picks, followup = false) {
+  engineBusy = true;
+  const botNode = addMessageNode('bot','',Date.now());
+  const holder = botNode.querySelector('.msg-body');
+  const chain = teamCards(team,true,opinion=>{
+    if (closing) return 'الحكم بيتكتب دلوقتي. ضيف رأيك بعد ما يظهر.';
+    pending.push(opinion); return 'رأيك هيدخل في الرد الجاي.';
+  });
+  const flow = chain.querySelector('.team-flow');
+  const pending = [];
+  let closing = false;
+  holder.appendChild(chain);
+  const done=team.steps;
+  const flush=()=>{for(const opinion of pending.splice(0)) { const st=opinionTurn(opinion); done.push(st); flow.appendChild(teamStepCard(st.n,st.label,st.model,st.text)); } };
+  const steps=followup ? [2,3,4] : [0,1,2,3,4];
+  let stable=false, extra=false, settled=false;
+  try {
+    for (let at=0; at<steps.length; at++) {
+      const i=steps[at], step=TEAM_STEPS[i];
+      flush();
+      const indexOpinion=done.findLastIndex(st=>st.id==='opinion');
+      if (i===3 && !followup && stable && indexOpinion < done.length-1) { settled=true; continue; }
+      const entry=picks[step.seat];
+      const name=entry.source==='proxy' ? entry.model : providerGroup(entry)+' / '+entry.model;
+      const card=teamStepCard(step.n,step.label,'بانتظار '+name,'جاري الرد…',null);
+      flow.appendChild(card); scrollBottom();
+      if(i===4 && extra) closing=true;
+      let result;
+      try { result = await runTeamModel(entry,messagesForStage(i,team.question,done)); }
+      catch (e) { result={model:'تعذّر على '+name,text:'',error:e.message || 'الاتصال فشل'}; }
+      if(i===2) stable=unchangedPosition(result.text);
+      const saved={...step,...result,text:result.text.replace(/(?:^|\n)\s*\[ثابت\]\s*$/,'').trim()};
+      done.push(saved);
+      card.replaceWith(teamStepCard(saved.n,saved.label,saved.model,saved.text,saved.error));
+      chain.querySelector('summary').textContent='شوف سلسلة الفريق ('+done.length+' رسائل)';
+      if (i===4 && pending.length && !extra) { steps.push(2,4); extra=true; }
+    }
+    closing=true;
+    const last=done.findLast(st=>st.id==='review');
+    const final=last?.text || 'الحكم النهائي ما اكتملش. تقدر تشوف باقي النقاش في سلسلة الفريق.';
+    const note=(last?.text ? 'الحكم النهائي: '+last.model+' · '+team.judgeReason : 'نتيجة الفريق غير مكتملة')+(settled ? ' · وقفنا لما المواقف ثبتت.' : '');
+    holder.innerHTML=mdToHtml(final);
+    const saved={role:'assistant',content:final,note,ts:Date.now(),team};
+    holder.append(noteEl(note),teamCards(team,false,opinion=>continueTeam(chat,saved,opinion)));
+    chat.messages.push(saved);
+    try {localStorage.setItem(KEY,JSON.stringify(state));} catch {save();}
+    if (pending.length) {
+      const queued=pending.join('\n');
+      const go=teamCards(team,true,opinion=>continueTeam(chat,saved,opinion));
+      const message=document.createElement('p'); message.textContent='وصل رأيك بعد آخر رد. تقدر تضيفه من خانة المتابعة.';
+      go.querySelector('input').value=queued.slice(0,1000);
+      holder.replaceChildren(...[...holder.childNodes].slice(0,-1),message,go);
+    }
+  } finally {
+    engineBusy=false; renderChats();
+    if(chat.id===state.currentChatId) scrollBottom();
+  }
 }
 
 $('#btnRunCompare').addEventListener('click', async () => {
-  const question = el.input.value.trim();
-  const out = $('#cmpOut');
-  if (!question) {
-    out.hidden = false;
-    out.className = 'bad';
-    out.textContent = 'اكتب السؤال في خانة الكتابة الأول.';
+  const question=el.input.value.trim(), out=$('#cmpOut');
+  if (!question || !teamUnlocked() || engineBusy) {
+    out.hidden=false; out.className='bad';
+    out.textContent=!question ? 'اكتب السؤال في خانة الكتابة الأول.' : !teamUnlocked() ? 'الفريق مقفول بكلمة سر. اكتبها فوق.' : 'استنى الرد الحالي يخلص الأول.';
     return;
   }
-  if (!teamUnlocked()) {
-    out.hidden = false;
-    out.className = 'bad';
-    out.textContent = 'الفريق مقفول بكلمة سر. اكتبها فوق.';
-    return;
-  }
-  const picks = [$('#cmpA').value, $('#cmpB').value, $('#cmpRev').value].map(id => findEntry(catalog, id)).filter(Boolean);
-  if (picks.length < 3) {
-    out.hidden = false; out.className = 'bad';
-    out.textContent = 'الفريق محتاج تلات موديلات سحابية متاحة.';
-    return;
+  const picks=TEAM_SELECTORS.map(sel=>findEntry(catalog,$(sel)?.value));
+  let reason='أيمن اختار الموديل ده للحكم';
+  if ($('#cmpRev')?.value==='auto') { const next=chooseJudge(question,catalog); picks[3]=next.entry; reason=next.reason; }
+  if (TEAM_STEPS.length!==5 || picks.some(e=>!e || e.source==='local')) {
+    out.hidden=false; out.className='bad'; out.textContent='اختار موديل سحابي لكل دور.'; return;
   }
   el.dlgCompare.close();
-  const chat = currentChat();
-  chat.messages.push({ role: 'user', content: question, ts: Date.now() });
-  const node = addMessageNode('user', question, Date.now());
-  const botNode = addMessageNode('bot', '', Date.now());
-  const holder = botNode.querySelector('.msg-body');
-  holder.textContent = '';
-  const flow = document.createElement('div');
-  flow.className = 'team-flow';
-  holder.appendChild(flow);
-  scrollBottom();
-
-  const done = [];
-  const stepOf = i => (TEAM_STEPS && TEAM_STEPS[i]) || { n: String(i + 1), label: 'خطوة ' + (i + 1) };
-  const run = async (i, entry, messages) => {
-    const st = stepOf(i);
-    const card = teamStepCard(st.n, st.label, entry.label, '', null);
-    const b = card.querySelector('.team-step-body');
-    b.innerHTML = '<span class="typing"><i></i><i></i><i></i></span>';
-    flow.appendChild(card);
-    scrollBottom();
-    let r;
-    try {
-      r = await askWith(entry, messages, 700);
-    } catch (e) {
-      r = { error: 'استثناء: ' + ((e && e.message) || String(e)) };
-    }
-    if (r.error) { b.textContent = 'تعذر: ' + r.error; b.classList.add('bad'); }
-    else b.innerHTML = mdToHtml(r.text || '(رد فاضي)');
-    scrollBottom();
-    done.push({ n: st.n, label: st.label, model: entry.label, text: r.text || '', error: r.error || '' });
-    return r.text || '';
-  };
-
-  try {
-    const draft = await run(0, picks[0], draftMessages(question));
-    const critique = await run(1, picks[1], critiqueMessages(question, draft));
-    await run(2, picks[2], reviewMessages(question, draft, critique));
-  } catch (e) {
-    const errLine = document.createElement('div');
-    errLine.className = 'team-step-body bad';
-    errLine.textContent = 'الفريق وقع: ' + ((e && e.message) || String(e));
-    flow.appendChild(errLine);
-    console.error('team run failed', e);
-  }
-
-  chat.messages.push({
-    role: 'assistant',
-    content: final || 'الفريق مطلعش جواب نهائي.',
-    note: 'فريق: ' + picks.map(p => p.label).join(' ← '),
-    ts: Date.now(),
-    team: { question, steps: done }
-  });
-  save(); renderChats(); scrollBottom();
+  const chat=currentChat(), ts=Date.now();
+  chat.messages.push({role:'user',content:question,ts});
+  addMessageNode('user',question,ts);
+  el.input.value=''; autoGrow(); updateSendState();
+  await playTeam(chat,{question,seats:picks.map(e=>e.id),judgeReason:reason,steps:[]},picks);
 });
 
 if ($('#btnTeamUnlock')) $('#btnTeamUnlock').addEventListener('click', unlockTeam);
