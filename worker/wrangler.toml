@@ -14,6 +14,7 @@ binding = "AI"
 [vars]
 ALLOWED_ORIGINS = "https://alambrator100k.github.io"
 IMAGE_DAILY = "40"
+UNLOCK_PER_MINUTE = "10"
 PROOF_DIFFICULTY = "4"
 PER_KEY_DAILY = "150"
 GLOBAL_DAILY = "800"
