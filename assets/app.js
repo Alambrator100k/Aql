@@ -1,7 +1,11 @@
 import { MODELS, LocalEngine, RemoteEngine } from './engines.js';
 import { createSkills } from './skills.js';
 import { detectSkill, fallbackReply } from './router.js';
-import { PROVIDERS, applyProvider, isConfigured, testConnection } from './remote.js';
+import {
+  KEY_PROVIDERS, provider as keyProvider, maskKey, validateEntry, makeEntry,
+  upsertKey, removeKey, keysByScope, activeKey, describeActive, engineConfigFromKey, testKey, resolveEngine
+} from './keys.js';
+import { SHARED_PROXY_URL, SHARED_MODEL } from './config.js';
 import { PROMPTS, PROMPT_CATEGORIES, searchPrompts } from './prompts.js';
 
 /* ============ التخزين ============ */
@@ -18,6 +22,8 @@ const DEFAULTS = {
     apiKey: '',
     apiModel: ''
   },
+  keys: [],
+  activeKeyId: null,
   chats: [],
   memory: [],
   notes: [],
@@ -34,6 +40,8 @@ function load() {
       chats: Array.isArray(data.chats) ? data.chats : [],
       memory: Array.isArray(data.memory) ? data.memory : [],
       notes: Array.isArray(data.notes) ? data.notes : [],
+      keys: Array.isArray(data.keys) ? data.keys : [],
+      activeKeyId: data.activeKeyId || null,
       currentChatId: data.currentChatId || null
     };
   } catch (e) {
@@ -186,13 +194,21 @@ async function ensureLocalEngine() {
 }
 
 function ensureRemoteEngine() {
-  const { apiBase, apiKey, apiModel } = state.settings;
-  const e = new RemoteEngine({ base: apiBase, key: apiKey, model: apiModel });
-  if (!e.ready) throw new Error('كمّل بيانات السيرفر في الإعدادات الأول (العنوان، المفتاح، اسم الموديل).');
+  const pick = resolveEngine(state, SHARED_PROXY_URL);
+  if (pick.source === 'none') throw new Error('مفيش مفتاح نشط ولا بروكسي مشترك متوصل. ضيف مفتاحك من الإعدادات.');
+  const k = pick.entry || { label: 'المفاتيح الجاهزة', provider: 'proxy', model: pick.config.apiModel };
+  const cfg = pick.config;
+  const e = new RemoteEngine({ base: cfg.apiBase, key: cfg.apiKey, model: cfg.apiModel });
+  if (!e.ready) throw new Error('المفتاح النشط ناقص (عنوان أو موديل). راجعه من الإعدادات.');
   engine = e;
-  setChip(apiModel || 'سحابي', true);
-  setEngineCard('المحرك السحابي جاهز', `بيستخدم ${apiModel} على ${apiBase}. المفتاح متخزن على جهازك بس.`, 'ok');
-  el.pill.textContent = 'سحابي بمفتاحك';
+  const p = keyProvider(k.provider);
+  const label = pick.source === 'own' ? (p ? p.name : k.provider) + ' · ' + k.label : 'المفاتيح الجاهزة (بروكسي)';
+  setChip(label, true);
+  setEngineCard('المحرك السحابي شغال',
+    pick.source === 'own'
+      ? 'بيستخدم ' + k.model + ' بمفتاحك (' + (p ? p.name : k.provider) + '). المفتاح على جهازك بس.'
+      : 'بيستخدم المفاتيح الجاهزة عن طريق بروكسي محمي — المفاتيح نفسها مش موجودة في الصفحة.', 'ok');
+  el.pill.textContent = describeActive(state);
   el.brandState.textContent = 'شغال سحابي';
   return e;
 }
@@ -346,7 +362,7 @@ async function sendMessage(text) {
       text,
       engineKind: state.settings.engine,
       engineReady: false,
-      remoteConfigured: !!(state.settings.apiBase && state.settings.apiKey && state.settings.apiModel),
+      remoteConfigured: resolveEngine(state, SHARED_PROXY_URL).source !== 'none',
       localSupported: localSupport.ok
     });
     const bot = { role: 'assistant', content: reply, ts: Date.now(), tool: null };
@@ -619,10 +635,8 @@ function fillSettings() {
   $('#setTheme').value = s.theme;
   $('#setFont').value = s.font;
   $('#setVoiceOut').checked = !!s.voiceOut;
-  $('#setApiBase').value = s.apiBase;
-  $('#setApiKey').value = s.apiKey;
-  $('#setApiModel').value = s.apiModel;
   toggleRemoteFields();
+  renderKeyManager();
 }
 
 function bindSettings() {
@@ -646,44 +660,71 @@ function bindSettings() {
   $('#setTheme').addEventListener('change', ev => { s.theme = ev.target.value; save(); applyTheme(); });
   $('#setFont').addEventListener('input', ev => { s.font = Number(ev.target.value); save(); applyFont(); });
   $('#setVoiceOut').addEventListener('change', ev => { s.voiceOut = ev.target.checked; save(); });
-  for (const id of ['setApiBase', 'setApiKey', 'setApiModel']) {
-    $('#' + id).addEventListener('change', ev => {
-      const key = id === 'setApiBase' ? 'apiBase' : id === 'setApiKey' ? 'apiKey' : 'apiModel';
-      s[key] = ev.target.value.trim();
-      save();
-    });
-  }
-  document.querySelectorAll('[data-preset]').forEach(btn => {
-    btn.addEventListener('click', () => {
-      const id = btn.dataset.preset;
-      Object.assign(s, applyProvider(s, id));
-      save();
-      $('#setEngine').value = 'remote';
-      $('#setApiBase').value = s.apiBase;
-      $('#setApiModel').value = s.apiModel;
-      toggleRemoteFields();
-      const out = $('#remoteTestOut');
-      out.hidden = false;
-      out.className = '';
-      const p = PROVIDERS.find(x => x.id === id);
-      out.textContent = 'تم تعبئة بيانات ' + (p ? p.title : id) + '. باقي إنك تحط المفتاح وتضغط «اختبر الاتصال».';
-    });
+  document.querySelectorAll('[data-add-key]').forEach(btn => {
+    btn.addEventListener('click', () => openKeyForm(null, btn.dataset.addKey));
   });
-
-  $('#btnTestRemote').addEventListener('click', async () => {
-    const out = $('#remoteTestOut');
+  const kf = $('#keyForm');
+  const provSel = $('#kfProvider');
+  for (const p of KEY_PROVIDERS) {
+    const o = document.createElement('option');
+    o.value = p.id;
+    o.textContent = p.name;
+    provSel.appendChild(o);
+  }
+  provSel.addEventListener('change', () => {
+    const p = keyProvider(provSel.value);
+    if (!p) return;
+    $('#kfBase').value = p.base;
+    $('#kfModel').value = p.model;
+    $('#kfNote').textContent = p.note || '';
+    $('#kfKey').placeholder = p.needsKey ? 'الصق المفتاح هنا' : 'مش مطلوب للبروكسي';
+  });
+  kf.addEventListener('submit', ev => {
+    ev.preventDefault();
+    const input = {
+      id: $('#kfId').value || undefined,
+      label: $('#kfLabel').value,
+      provider: provSel.value,
+      key: $('#kfKey').value,
+      base: $('#kfBase').value,
+      model: $('#kfModel').value,
+      scope: $('#kfScope').value
+    };
+    const made = makeEntry(input);
+    const out = $('#kfOut');
+    out.hidden = false;
+    if (!made.ok) {
+      out.className = 'bad';
+      out.textContent = '✕ ' + made.errors.join(' · ');
+      return;
+    }
+    state.keys = upsertKey(state.keys, made.entry);
+    if (!state.activeKeyId || $('#kfId').value === state.activeKeyId) state.activeKeyId = made.entry.id;
+    state.settings.engine = 'remote';
+    engine = null;
+    save();
+    kf.hidden = true;
+    fillSettings();
+    try { ensureRemoteEngine(); } catch (e) {}
+  });
+  $('#kfCancel').addEventListener('click', () => { kf.hidden = true; });
+  $('#kfTest').addEventListener('click', async () => {
+    const out = $('#kfOut');
     out.hidden = false;
     out.className = '';
-    out.textContent = 'بجرّب الاتصال…';
-    const res = await testConnection({
-      apiBase: s.apiBase, apiKey: s.apiKey, apiModel: s.apiModel
+    out.textContent = 'بجرّب…';
+    const probe = makeEntry({
+      label: $('#kfLabel').value || 'اختبار',
+      provider: provSel.value,
+      key: $('#kfKey').value,
+      base: $('#kfBase').value,
+      model: $('#kfModel').value,
+      scope: $('#kfScope').value || 'private'
     });
+    if (!probe.ok) { out.className = 'bad'; out.textContent = '✕ ' + probe.errors.join(' · '); return; }
+    const res = await testKey(probe.entry);
     out.className = res.ok ? 'ok' : 'bad';
     out.textContent = (res.ok ? '✓ ' : '✕ ') + res.message;
-    if (res.ok) {
-      engine = null;
-      ensureRemoteEngine();
-    }
   });
 
   $('#btnExport').addEventListener('click', () => {
@@ -698,6 +739,113 @@ function bindSettings() {
     localStorage.removeItem(KEY);
     location.reload();
   });
+}
+
+function keyCard(k) {
+  const p = keyProvider(k.provider);
+  const isActive = k.id === state.activeKeyId;
+  const card = document.createElement('div');
+  card.className = 'keycard' + (isActive ? ' is-active' : '');
+  const last = k.lastTest
+    ? (k.lastTest.ok ? 'آخر اختبار: شغال' : 'آخر اختبار: فشل')
+    : 'لسه متجربش';
+  card.innerHTML =
+    '<div class="keycard-head"><strong dir="auto">' + escapeHtml(k.label) + '</strong>' +
+    (isActive ? '<span class="badge">نشط</span>' : '') + '</div>' +
+    '<div class="keycard-meta">' + escapeHtml(p ? p.name : k.provider) + ' · ' + escapeHtml(k.model) + '</div>' +
+    '<div class="keycard-meta">' + escapeHtml(maskKey(k.key)) + ' · ' + escapeHtml(last) + '</div>';
+  const row = document.createElement('div');
+  row.className = 'row keycard-actions';
+
+  const use = document.createElement('button');
+  use.type = 'button';
+  use.className = 'btn btn-ghost tiny-btn';
+  use.textContent = isActive ? 'مستخدم' : 'استخدم';
+  use.disabled = isActive;
+  use.addEventListener('click', () => {
+    state.activeKeyId = k.id;
+    state.settings.engine = 'remote';
+    engine = null;
+    save();
+    fillSettings();
+    try { ensureRemoteEngine(); } catch (e) {}
+    updateSendState();
+  });
+
+  const edit = document.createElement('button');
+  edit.type = 'button';
+  edit.className = 'btn btn-ghost tiny-btn';
+  edit.textContent = 'تعديل';
+  edit.addEventListener('click', () => openKeyForm(k, k.scope));
+
+  const test = document.createElement('button');
+  test.type = 'button';
+  test.className = 'btn btn-ghost tiny-btn';
+  test.textContent = 'اختبر';
+  test.addEventListener('click', async () => {
+    test.disabled = true;
+    test.textContent = 'بجرّب…';
+    const res = await testKey(k);
+    k.lastTest = { ok: res.ok, message: res.message, at: Date.now() };
+    save();
+    renderKeyManager();
+    const out = $('#kfOut');
+    if (out) { out.hidden = false; out.className = res.ok ? 'ok' : 'bad'; out.textContent = (res.ok ? '✓ ' : '✕ ') + k.label + ': ' + res.message; }
+  });
+
+  const del = document.createElement('button');
+  del.type = 'button';
+  del.className = 'btn btn-ghost tiny-btn danger';
+  del.textContent = 'حذف';
+  del.addEventListener('click', () => {
+    if (!confirm('تمسح مفتاح «' + k.label + '» من جهازك؟')) return;
+    state.keys = removeKey(state.keys, k.id);
+    if (state.activeKeyId === k.id) {
+      state.activeKeyId = state.keys[0] ? state.keys[0].id : null;
+      engine = null;
+    }
+    save();
+    fillSettings();
+  });
+
+  row.append(use, edit, test, del);
+  card.appendChild(row);
+  return card;
+}
+
+function openKeyForm(entry, scope) {
+  const f = $('#keyForm');
+  if (!f) return;
+  f.hidden = false;
+  $('#kfId').value = entry ? entry.id : '';
+  $('#kfScope').value = entry ? entry.scope : (scope || 'private');
+  $('#kfLabel').value = entry ? entry.label : '';
+  $('#kfProvider').value = entry ? entry.provider : 'groq';
+  $('#kfKey').value = entry ? entry.key : '';
+  const p = keyProvider($('#kfProvider').value);
+  $('#kfBase').value = entry ? entry.base : (p ? p.base : '');
+  $('#kfModel').value = entry ? entry.model : (p ? p.model : '');
+  $('#kfNote').textContent = p ? (p.note || '') : '';
+  const out = $('#kfOut');
+  out.hidden = true;
+  out.textContent = '';
+  try { f.scrollIntoView({ block: 'nearest' }); } catch (e) {}
+}
+
+function renderKeyManager() {
+  const priv = $('#listPrivate');
+  const shared = $('#listShared');
+  const bar = $('#activeKeyBar');
+  if (!priv || !shared) return;
+  priv.innerHTML = '';
+  shared.innerHTML = '';
+  const mine = keysByScope(state.keys, 'private');
+  const others = keysByScope(state.keys, 'shared');
+  if (!mine.length) priv.innerHTML = '<p class="empty">مفيش مفاتيح خاصة لسه. ضيف واحد واختبره.</p>';
+  mine.forEach(k => priv.appendChild(keyCard(k)));
+  if (!others.length) shared.innerHTML = '<p class="empty">مفيش مفاتيح مشتركة.</p>';
+  others.forEach(k => shared.appendChild(keyCard(k)));
+  if (bar) bar.textContent = 'الردود بتيجي من: ' + describeActive(state);
 }
 
 function toggleRemoteFields() {
@@ -776,11 +924,34 @@ $('#btnRunTool').addEventListener('click', () => {
 });
 
 /* ============ البداية ============ */
+if (!state.keys.length && (state.settings.apiBase || state.settings.apiKey)) {
+  const legacy = makeEntry({
+    label: 'المفتاح القديم',
+    provider: 'custom',
+    base: state.settings.apiBase || '',
+    model: state.settings.apiModel || '',
+    key: state.settings.apiKey || '',
+    scope: 'private'
+  });
+  if (legacy.ok) {
+    state.keys = [legacy.entry];
+    state.activeKeyId = legacy.entry.id;
+    state.settings.apiBase = '';
+    state.settings.apiKey = '';
+    state.settings.apiModel = '';
+    save();
+  }
+}
+if (!state.activeKeyId && state.keys.length) {
+  const first = keysByScope(state.keys, 'private')[0] || state.keys[0];
+  state.activeKeyId = first.id;
+  save();
+}
 bindSettings();
 renderThread();
 renderChats();
 updateSendState();
-if (state.settings.engine === 'remote' && state.settings.apiKey) { try { ensureRemoteEngine(); } catch (e) {} }
+if (state.settings.engine === 'remote' && activeKey(state)) { try { ensureRemoteEngine(); } catch (e) {} }
 
 // تحميل الموديل تلقائيًا لو المتصفح بيدعم WebGPU
 (async () => {

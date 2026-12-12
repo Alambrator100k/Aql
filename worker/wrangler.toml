@@ -1,0 +1,18 @@
+name = "aql-proxy"
+main = "worker.js"
+compatibility_date = "2026-12-01"
+
+# رابط الموقع اللي مسموح له يستخدم البروكسي (مفصول بفواصل لو أكتر من واحد).
+[vars]
+ALLOWED_ORIGINS = "https://alambrator100k.github.io"
+
+# اختياري: حد الطلبات لكل IP بالدقيقة بيتخزن هنا بدل الذاكرة.
+# [[kv_namespaces]]
+# binding = "RATE_KV"
+# id = "<KV_NAMESPACE_ID>"
+
+# المفاتيح بتتحط كـsecrets ومش بتتكتب هنا:
+#   wrangler secret put GROQ_API_KEY
+#   wrangler secret put GEMINI_API_KEY
+#   wrangler secret put OPENROUTER_API_KEY
+#   wrangler secret put COHERE_API_KEY

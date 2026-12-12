@@ -379,3 +379,20 @@ legend{font-size:.74rem;color:var(--gold-2);letter-spacing:.06em;margin-bottom:2
 #remoteTestOut{border:1px solid var(--line-soft);border-radius:10px;padding:8px 10px;background:rgba(255,255,255,.03)}
 #remoteTestOut.ok{border-color:rgba(95,211,161,.45);color:var(--txt)}
 #remoteTestOut.bad{border-color:rgba(229,115,115,.45);color:var(--txt)}
+
+/* ---------- مدير المفاتيح ---------- */
+.keybar{border:1px solid var(--line);border-radius:10px;padding:8px 10px;font-size:.78rem;color:var(--txt-2);background:rgba(230,192,118,.05)}
+.keyslot{display:flex;flex-direction:column;gap:8px;border:1px solid var(--line-soft);border-radius:12px;padding:10px}
+.keyslot h4{margin:0;font-size:.84rem;display:flex;align-items:baseline;gap:6px;flex-wrap:wrap}
+.keyslot h4 small{font-size:.7rem;color:var(--txt-3);font-weight:400}
+.keylist{display:flex;flex-direction:column;gap:8px}
+.keycard{border:1px solid var(--line-soft);border-radius:10px;padding:9px 10px;background:rgba(255,255,255,.02);display:flex;flex-direction:column;gap:4px}
+.keycard.is-active{border-color:rgba(230,192,118,.45);background:rgba(230,192,118,.07)}
+.keycard-head{display:flex;align-items:center;gap:8px;font-size:.84rem}
+.keycard-head strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.badge{font-size:.64rem;padding:1px 7px;border-radius:999px;background:var(--gold);color:#221a08;font-weight:600}
+.keycard-meta{font-size:.72rem;color:var(--txt-3);direction:ltr;text-align:right;overflow:hidden;text-overflow:ellipsis}
+.keycard-actions{margin-top:4px;gap:6px}
+.tiny-btn{height:30px;padding:0 10px;font-size:.74rem;border-radius:9px}
+.tiny-btn.danger{color:var(--danger);border-color:rgba(229,115,115,.35)}
+.keyform{display:flex;flex-direction:column;gap:10px;border:1px dashed var(--line);border-radius:12px;padding:12px;background:rgba(255,255,255,.02)}

@@ -178,35 +178,53 @@
           <select id="setModel"></select>
         </label>
         <div class="field-col" id="remoteFields" hidden>
-          <div class="presets">
-            <button type="button" class="btn btn-ghost" data-preset="groq">Groq — مفتاح مجاني</button>
-            <button type="button" class="btn btn-ghost" data-preset="openrouter">OpenRouter — مفتاح مجاني</button>
-          </div>
-          <label class="field">
-            <span>عنوان الـAPI</span>
-            <input id="setApiBase" type="url" placeholder="https://api.openai.com/v1" spellcheck="false">
-          </label>
-          <label class="field">
-            <span>المفتاح</span>
-            <input id="setApiKey" type="password" placeholder="sk-…" spellcheck="false">
-          </label>
-          <label class="field">
-            <span>اسم الموديل</span>
-            <input id="setApiModel" type="text" placeholder="gpt-4o-mini" spellcheck="false">
-          </label>
-          <button type="button" class="btn btn-primary" id="btnTestRemote">اختبر الاتصال</button>
-          <p class="hint" id="remoteTestOut" hidden></p>
+          <p class="keybar" id="activeKeyBar"></p>
+
+          <section class="keyslot">
+            <h4>مفاتيحك <small>خاصة — بتفضل على جهازك</small></h4>
+            <div class="keylist" id="listPrivate"></div>
+            <button type="button" class="btn btn-ghost" data-add-key="private">ضيف مفتاح خاص</button>
+          </section>
+
+          <section class="keyslot">
+            <h4>مفاتيح مشتركة <small>للي بتديها لناس تانية</small></h4>
+            <div class="keylist" id="listShared"></div>
+            <button type="button" class="btn btn-ghost" data-add-key="shared">ضيف مفتاح مشترك</button>
+          </section>
+
+          <form class="keyform" id="keyForm" hidden>
+            <input type="hidden" id="kfId">
+            <input type="hidden" id="kfScope">
+            <label class="field"><span>الاسم</span><input id="kfLabel" type="text" placeholder="مثال: مفتاح الشغل" autocomplete="off"></label>
+            <label class="field"><span>المزود</span><select id="kfProvider"></select></label>
+            <label class="field"><span>المفتاح</span><input id="kfKey" type="password" placeholder="الصق المفتاح هنا" spellcheck="false" autocomplete="off"></label>
+            <label class="field"><span>العنوان</span><input id="kfBase" type="url" placeholder="https://..." spellcheck="false"></label>
+            <label class="field"><span>الموديل</span><input id="kfModel" type="text" placeholder="model-name" spellcheck="false"></label>
+            <p class="hint" id="kfNote"></p>
+            <div class="row">
+              <button type="submit" class="btn btn-primary">حفظ</button>
+              <button type="button" class="btn btn-ghost" id="kfTest">اختبر الأول</button>
+              <button type="button" class="btn btn-ghost" id="kfCancel">إلغاء</button>
+            </div>
+            <p class="hint" id="kfOut" hidden></p>
+          </form>
+
           <details class="keyhelp">
             <summary>إزاي أجيب مفتاح مجاني في دقيقة؟</summary>
             <ol class="steps">
-              <li>افتح صفحة المفاتيح بتاعة المزود من اللينك اللي تحت.</li>
-              <li>اعمل حساب (تسجيل بجوجل أو إيميل) — من غير كارت دفع.</li>
-              <li>اضغط «Create API Key» وانسخ المفتاح اللي هيظهر (بيظهر مرة واحدة).</li>
-              <li>ارجع هنا، الصقه في خانة «المفتاح»، واضغط «اختبر الاتصال».</li>
+              <li>افتح صفحة مفاتيح المزود (اللينكات تحت).</li>
+              <li>اعمل حساب بتسجيل جوجل — من غير كارت دفع.</li>
+              <li>اضغط «Create API Key» وانسخ المفتاح (بيظهر مرة واحدة).</li>
+              <li>ارجع هنا: «ضيف مفتاح خاص»، الصق المفتاح، اضغط «اختبر الأول»، وبعدها «حفظ».</li>
             </ol>
-            <p class="hint"><a href="https://console.groq.com/keys" target="_blank" rel="noopener">مفاتيح Groq</a> · <a href="https://openrouter.ai/keys" target="_blank" rel="noopener">مفاتيح OpenRouter</a></p>
+            <p class="hint">
+              <a href="https://console.groq.com/keys" target="_blank" rel="noopener">Groq</a> ·
+              <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">Gemini</a> ·
+              <a href="https://openrouter.ai/keys" target="_blank" rel="noopener">OpenRouter</a> ·
+              <a href="https://dashboard.cohere.com/api-keys" target="_blank" rel="noopener">Cohere</a>
+            </p>
           </details>
-          <p class="hint">المفتاح بيتخزن على جهازك بس (localStorage)، ومش بيتبعت لأي مكان غير السيرفر اللي مكتوب فوق. مفيش مفتاح مكتوب في كود الموقع.</p>
+          <p class="hint">كل المفاتيح بتتخزن على جهازك بس (localStorage) وبتتبعت للمزود اللي انت كتبته ومش لأي مكان تاني. مفيش مفتاح مكتوب في كود الموقع.</p>
         </div>
       </fieldset>
 
