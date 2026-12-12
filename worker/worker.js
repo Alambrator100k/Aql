@@ -65,6 +65,16 @@ const ASPECTS = {
   '3:4': [768, 1024]
 };
 
+// بدائل لما مزود يقع بالكامل (مفتاح باظ أو حصة خلصت): بنجرب موديل مجاني على مزود تاني
+// بدل ما الرسالة تقف. الرد بيرجع بهيدر X-Aql-Model-Used عشان يبان مين اللي رد فعلًا،
+// وأي حد يقدر يقفلها بـ {"fallback": false} في جسم الطلب.
+const FALLBACKS = {
+  groq: ['gemini/gemini-3.5-flash-lite', 'cohere/command-a-03-2025'],
+  gemini: ['groq/openai/gpt-oss-20b', 'cohere/command-a-03-2025'],
+  cohere: ['groq/openai/gpt-oss-20b', 'gemini/gemini-3.5-flash-lite'],
+  openrouter: ['groq/openai/gpt-oss-20b']
+};
+
 const DEFAULT_ORIGINS = ['https://alambrator100k.github.io'];
 const MAX_BODY_BYTES = 64 * 1024;
 const CHALLENGE_TTL = 120;
@@ -474,7 +484,7 @@ export default {
       return json({ error: { message: 'المزود ' + id + ' مش متظبط على البروكسي.' } }, 503, cors);
     }
 
-    // حصص يومية: كلي أولًا، وبعدين لكل مفتاح
+    // حصة كلية يومية للبروكسي كله
     const day = dayKey();
     const globalLimit = num(env.GLOBAL_DAILY, 800);
     const perKeyLimit = num(env.PER_KEY_DAILY, 150);
@@ -482,30 +492,119 @@ export default {
     if (!g.ok) {
       return json({ error: { message: 'خلص حد الاستخدام اليومي للبروكسي كله. جرّب بكرة أو حط مفتاحك من الإعدادات.' } }, 429, cors);
     }
-    // دور على أول مفتاح لسه فيه رصيد، وعدّ لكل مفتاح على حدة (مفيش تسريب لأي مفتاح في الرد)
-    let apiKey = null;
-    for (let i = 0; i < pool.length; i++) {
-      const slot = await hotBump(env, `q:key:${id}:${i}:${day}`, perKeyLimit, 172800, st);
-      if (slot.ok) { apiKey = pool[i]; break; }
+
+    const hot = hotState(env);
+    const sick = hot.sick || (hot.sick = new Map());
+    const now = Date.now();
+    // بصمة المفتاح (FNV-1a) عشان نعلّم المفتاح الباظ نفسه، مش مكانه في القايمة
+    const fingerprint = (pid, i, key) => {
+      let h = 2166136261;
+      for (let j = 0; j < key.length; j++) {
+        h ^= key.charCodeAt(j);
+        h = Math.imul(h, 16777619);
+      }
+      return pid + ':' + i + ':' + (h >>> 0).toString(36);
+    };
+
+    // ترتيب المحاولات: المزود المطلوب بكل مفاتيحه (ماعدا اللي باظ لسه)، وبعده بدائل
+    const order = [];
+    const addProvider = (pid, modelName, isFallback) => {
+      const pdef = PROVIDERS[pid];
+      if (!pdef || !pdef.models.includes(modelName)) return;
+      keysFor(env, pdef).forEach((k, i) => {
+        const fp = fingerprint(pid, i, k);
+        const until = sick.get(fp) || 0;
+        if (until > now) return;
+        order.push({ pid, pdef, modelName, key: k, index: i, fp, fallback: isFallback });
+      });
+    };
+    addProvider(id, model, false);
+    if (body.fallback !== false) {
+      for (const fb of (FALLBACKS[id] || [])) {
+        const cut = fb.indexOf('/');
+        addProvider(fb.slice(0, cut), fb.slice(cut + 1), true);
+      }
     }
-    if (!apiKey) {
+
+    const baseHeaders = () => ({ 'Content-Type': 'application/json; charset=utf-8', 'X-Aql-Kv': kvHeader(st) });
+
+    // محاولة واحدة على مفتاح واحد. بترجع:
+    //   {ok, body, a}        = نجحت
+    //   {quota:true}         = المفتاح خلص رصيده اليومي عندنا
+    //   {status, body}       = فشل مفتاح (401/403) أو المزود مشغول (429) -> نجرب اللي بعده
+    //   {final:true, ...}    = خطأ مش بتاع مفتاح (400/404/5xx) -> يترجع زي ما هو
+    const runOne = async (a) => {
+      const slot = await hotBump(env, `q:key:${a.pid}:${a.index}:${day}`, perKeyLimit, 172800, st);
+      if (!slot.ok) return { quota: true };
+      const payload = { ...body, model: a.modelName, stream: false };
+      delete payload.user;
+      let upstream;
+      try {
+        upstream = await fetch(a.pdef.base + '/chat/completions', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + a.key },
+          body: JSON.stringify(payload)
+        });
+      } catch (e) {
+        return { status: 502, body: JSON.stringify({ error: { message: 'مش قادر أوصل لمزود ' + a.pid } }) };
+      }
+      const out = await upstream.text();
+      if (upstream.status === 200) return { ok: true, body: out, a };
+      if (upstream.status === 401 || upstream.status === 403) {
+        // مفتاح مرفوض: منحاولش فيه تاني نص ساعة
+        sick.set(a.fp, Date.now() + 30 * 60 * 1000);
+        return { status: upstream.status, body: out };
+      }
+      if (upstream.status === 429) {
+        // المزود بيرفض مؤقتًا: نستريح منه دقيقة ونجرب اللي بعده
+        sick.set(a.fp, Date.now() + 60 * 1000);
+        return { status: 429, body: out };
+      }
+      return { final: true, status: upstream.status, body: out };
+    };
+
+    const success = (r, fallback) => {
+      const headers = { ...baseHeaders(), 'X-Aql-Model-Used': r.a.pid + '/' + r.a.modelName };
+      if (fallback) headers['X-Aql-Fallback'] = '1';
+      return new Response(r.body, { status: 200, headers: { ...headers, ...cors } });
+    };
+
+    let quotaSkipped = 0;
+    let triedOwn = 0;
+    let lastStatus = 0;
+    let lastBody = '';
+
+    // 1) المزود المطلوب: كل مفاتيحه بالترتيب
+    for (const a of order) {
+      if (a.fallback) continue;
+      const r = await runOne(a);
+      if (r.quota) { quotaSkipped++; continue; }
+      triedOwn++;
+      if (r.ok) return success(r, false);
+      if (r.final) return new Response(r.body, { status: r.status, headers: { ...baseHeaders(), ...cors } });
+      lastStatus = r.status;
+      lastBody = r.body;
+    }
+
+    // كل مفاتيح المزود المطلوب خلصت حصتها اليومية: ده حد مقصود، مش عطل مفتاح
+    if (quotaSkipped && !triedOwn) {
       return json({ error: { message: 'خلص حد الاستخدام اليومي لكل مفاتيح ' + id + '. جرّب مزود تاني أو حط مفتاحك من الإعدادات.' } }, 429, cors);
     }
 
-    const payload = { ...body, model, stream: false };
-    delete payload.user;
+    // 2) بدائل على مزودين تانيين، عشان مفتاح باظ ما يوقفش الرسالة
+    for (const a of order) {
+      if (!a.fallback) continue;
+      const r = await runOne(a);
+      if (r.quota) continue;
+      if (r.ok) return success(r, true);
+      if (r.final) return new Response(r.body, { status: r.status, headers: { ...baseHeaders(), ...cors } });
+      lastStatus = r.status;
+      lastBody = r.body;
+    }
 
-    const upstream = await fetch(def.base + '/chat/completions', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + apiKey },
-      body: JSON.stringify(payload)
-    });
-
-    const out = await upstream.text();
-    // مفيش أي تسجيل لمحتوى المحادثة
-    return new Response(out, {
-      status: upstream.status,
-      headers: { 'Content-Type': 'application/json; charset=utf-8', 'X-Aql-Kv': kvHeader(st), ...cors }
+    return new Response(lastBody || JSON.stringify({ error: { message: 'كل المفاتيح فشلت. جرّب بعد شوية أو حط مفتاحك.' } }), {
+      status: lastStatus || 503,
+      headers: { ...baseHeaders(), ...cors }
     });
   }
 };
