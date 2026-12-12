@@ -1,35 +1,35 @@
-import { MODELS, LocalEngine, RemoteEngine } from './engines.js?v=0413q';
-import { createSkills } from './skills.js?v=0413q';
-import { detectSkill, fallbackReply } from './router.js?v=0413q';
+import { MODELS, LocalEngine, RemoteEngine } from './engines.js?v=0413r';
+import { createSkills } from './skills.js?v=0413r';
+import { detectSkill, fallbackReply } from './router.js?v=0413r';
 import {
   KEY_PROVIDERS, provider as keyProvider, maskKey, validateEntry, makeEntry,
   upsertKey, removeKey, keysByScope, activeKey, describeActive, engineConfigFromKey, testKey, resolveEngine, modelsFor
-} from './keys.js?v=0413q';
-import { SHARED_PROXY_URL, SHARED_MODEL, SITES } from './config.js?v=0413q';
-import { buildCatalog, findEntry, defaultEntry, enginePlan, canAnswer } from './catalog.js?v=0413q';
-import { PROMPTS, PROMPT_CATEGORIES, searchPrompts } from './prompts.js?v=0413q';
-import { imageRequestBody, imageError, fileNameFor, imageIntent, IMAGE_MODELS, IMAGE_SIZES, sizeOf } from './images.js?v=0413q';
-import { proofFor } from './proof.js?v=0413q';
+} from './keys.js?v=0413r';
+import { SHARED_PROXY_URL, SHARED_MODEL, SITES, SCAN_SERVICES } from './config.js?v=0413r';
+import { buildCatalog, findEntry, defaultEntry, enginePlan, canAnswer } from './catalog.js?v=0413r';
+import { PROMPTS, PROMPT_CATEGORIES, searchPrompts } from './prompts.js?v=0413r';
+import { imageRequestBody, imageError, fileNameFor, imageIntent, IMAGE_MODELS, IMAGE_SIZES, sizeOf } from './images.js?v=0413r';
+import { proofFor } from './proof.js?v=0413r';
 // المكتبة اختيارية في التحميل: لو الملف مش منشور، الصفحة كلها تفضل شغالة.
-const libMod = await import('./library.js?v=0413q').catch(() => null);
+const libMod = await import('./library.js?v=0413r').catch(() => null);
 const loadLibrary = libMod ? libMod.loadLibrary : async () => ({ skills: [], animations: [], prompts: [], ok: false, errors: ['library-unavailable'] });
 const buildIndex = libMod ? libMod.buildIndex : () => [];
 const libSearch = libMod ? libMod.search : () => [];
 const kindLabel = libMod ? libMod.kindLabel : () => '';
 const codeItem = libMod ? libMod.codeItem : () => null;
 const itemLink = libMod ? libMod.itemLink : () => '';
-import { buildChain, nextCandidate, shouldRetry, failureLine } from './fallback.js?v=0413q';
-import { crewReviewPrompt, pickReviewer, crewSummary, crewHeadline } from './crew.js?v=0413q';
+import { buildChain, nextCandidate, shouldRetry, failureLine } from './fallback.js?v=0413r';
+import { crewReviewPrompt, pickReviewer, crewSummary, crewHeadline } from './crew.js?v=0413r';
 // ملف الفريق بيتحمّل بشكل اختياري: لو مش منشور، الصفحة كلها تفضل شغالة عادي.
-const teamMod = await import('./team.js?v=0413q').catch(() => null);
+const teamMod = await import('./team.js?v=0413r').catch(() => null);
 const TEAM_STEPS = teamMod ? teamMod.TEAM_STEPS : [];
 const unlockTeamApi = teamMod ? teamMod.unlockTeam : async () => ({ ok: false });
 const pickThree = teamMod ? teamMod.pickThree : () => [];
 const draftMessages = teamMod ? teamMod.draftMessages : () => [];
 const critiqueMessages = teamMod ? teamMod.critiqueMessages : () => [];
 const reviewMessages = teamMod ? teamMod.reviewMessages : () => [];
-import { isConfigured, applyProvider } from './remote.js?v=0413q';
-import { VERSIONS, CURRENT_VERSION } from './changelog.js?v=0413q';
+import { isConfigured, applyProvider } from './remote.js?v=0413r';
+import { VERSIONS, CURRENT_VERSION } from './changelog.js?v=0413r';
 
 /* ============ التخزين ============ */
 const KEY = 'aql.v1';
@@ -704,6 +704,32 @@ async function sendMessage(text) {
     addMessageNode('user', text, ts0);
     save();
     openSiteFrame(site);
+    return;
+  }
+  const linkMatch = URL_RE.exec(text);
+  if (linkMatch) {
+    const c1 = currentChat();
+    const ts1 = Date.now();
+    c1.messages.push({ role: 'user', content: text, ts: ts1 });
+    addMessageNode('user', text, ts1);
+    save();
+    const target = linkMatch[1];
+    scanMessageNode(target, 'url', 'فحص اللينك: ' + target);
+    return;
+  }
+  if (/(افحص|فحص|سكان|scan)\s+(ملف|صوره|صورة|image|file)/i.test(text)) {
+    const c2 = currentChat();
+    const ts2 = Date.now();
+    c2.messages.push({ role: 'user', content: text, ts: ts2 });
+    addMessageNode('user', text, ts2);
+    save();
+    scanMessageNode('', 'image', 'فحص صورة/ملف: ارفع الملف على الخدمة اللي تختارها وارجعلي بالنتيجة.');
+    const node = scanMessageNode('', 'file', 'نفس الحاجة للملفات:');
+    const p = node.querySelector('.msg-body');
+    const steps = document.createElement('p');
+    steps.className = 'hint';
+    steps.textContent = 'الخطوات: نزّل الملف على جهازك → افتح الخدمة من الزرار → ارفع الملف → ابعتلي النتيجة (اسم أي تهديد أو «نضيف») وأنا أشرحها بالمصري. مفيش ملف بيترفع من هنا.';
+    p.appendChild(steps);
     return;
   }
   const imgPrompt = imageIntent(text);
@@ -1546,6 +1572,57 @@ $('#btnRunCompare').addEventListener('click', async () => {
 
 if ($('#btnTeamUnlock')) $('#btnTeamUnlock').addEventListener('click', unlockTeam);
 if ($('#teamPass')) $('#teamPass').addEventListener('keydown', ev => { if (ev.key === 'Enter') unlockTeam(); });
+
+/* ============ فحص الروابط والملفات ============ */
+const URL_RE = /(https?:\/\/[^\s<>"]+)/i;
+
+function b64url(str) {
+  try {
+    return btoa(unescape(encodeURIComponent(str))).replace(/=+$/, '').replace(/\+/g, '-').replace(/\//g, '_');
+  } catch (e) { return ''; }
+}
+
+function domainOf(u) {
+  try { return new URL(u).hostname; } catch (e) { return ''; }
+}
+
+// بيرجّع روابط الفحص الجاهزة للهدف حسب نوعه.
+function scanTargets(kind, target) {
+  const list = (SCAN_SERVICES && SCAN_SERVICES[kind]) || [];
+  return list.map(sv => {
+    let url = sv.base;
+    if (sv.mode === 'raw') url = sv.base + encodeURIComponent(target);
+    else if (sv.mode === 'b64') url = sv.base + b64url(target);
+    else if (sv.mode === 'domain') url = sv.base + domainOf(target) + (sv.suffix || '/');
+    return { id: sv.id, name: sv.name, url };
+  });
+}
+
+function scanMessageNode(subject, kind, noteText) {
+  const node = addMessageNode('bot', '', Date.now());
+  const body = node.querySelector('.msg-body');
+  const head = document.createElement('p');
+  head.textContent = noteText;
+  body.appendChild(head);
+  const row = document.createElement('div');
+  row.className = 'chiprow';
+  row.style.marginTop = '6px';
+  for (const t of scanTargets(kind, subject)) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'chipbtn';
+    b.textContent = t.name;
+    b.addEventListener('click', () => openSiteFrame({ name: t.name, url: t.url, desc: 'نتيجة الفحص على ' + t.name }));
+    row.appendChild(b);
+  }
+  body.appendChild(row);
+  const hint = document.createElement('p');
+  hint.className = 'hint';
+  hint.textContent = 'الخدمات دي بتفتح بنفسك في الإطار — أنا مش بقدر أقرا نتيجتها لوحدي من غير مفتاح API، فمش هقول إن حاجة آمنة لمجرد إنها مردّتش.';
+  body.appendChild(hint);
+  scrollBottom();
+  return node;
+}
 
 /* ============ فتح موقع جوه المحادثة ============ */
 function openSiteFrame(site) {
