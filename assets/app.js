@@ -1,18 +1,18 @@
-import { MODELS, LocalEngine, RemoteEngine } from './engines.js?v=0413c';
-import { createSkills } from './skills.js?v=0413c';
-import { detectSkill, fallbackReply } from './router.js?v=0413c';
+import { MODELS, LocalEngine, RemoteEngine } from './engines.js?v=0413d';
+import { createSkills } from './skills.js?v=0413d';
+import { detectSkill, fallbackReply } from './router.js?v=0413d';
 import {
   KEY_PROVIDERS, provider as keyProvider, maskKey, validateEntry, makeEntry,
   upsertKey, removeKey, keysByScope, activeKey, describeActive, engineConfigFromKey, testKey, resolveEngine, modelsFor
-} from './keys.js?v=0413c';
-import { SHARED_PROXY_URL, SHARED_MODEL } from './config.js?v=0413c';
-import { buildCatalog, findEntry, defaultEntry, enginePlan, canAnswer } from './catalog.js?v=0413c';
-import { PROMPTS, PROMPT_CATEGORIES, searchPrompts } from './prompts.js?v=0413c';
-import { buildImageUrl, imageError, fileNameFor, imageIntent, IMAGE_MODELS, IMAGE_SIZES, sizeOf } from './images.js?v=0413c';
-import { buildChain, nextCandidate, shouldRetry, failureLine } from './fallback.js?v=0413c';
-import { crewReviewPrompt, pickReviewer, crewSummary, crewHeadline } from './crew.js?v=0413c';
-import { isConfigured, applyProvider } from './remote.js?v=0413c';
-import { VERSIONS, CURRENT_VERSION } from './changelog.js?v=0413c';
+} from './keys.js?v=0413d';
+import { SHARED_PROXY_URL, SHARED_MODEL } from './config.js?v=0413d';
+import { buildCatalog, findEntry, defaultEntry, enginePlan, canAnswer } from './catalog.js?v=0413d';
+import { PROMPTS, PROMPT_CATEGORIES, searchPrompts } from './prompts.js?v=0413d';
+import { buildImageUrl, imageError, fileNameFor, imageIntent, IMAGE_MODELS, IMAGE_SIZES, sizeOf, hasArabic, translationPrompt, cleanPrompt } from './images.js?v=0413d';
+import { buildChain, nextCandidate, shouldRetry, failureLine } from './fallback.js?v=0413d';
+import { crewReviewPrompt, pickReviewer, crewSummary, crewHeadline } from './crew.js?v=0413d';
+import { isConfigured, applyProvider } from './remote.js?v=0413d';
+import { VERSIONS, CURRENT_VERSION } from './changelog.js?v=0413d';
 
 /* ============ التخزين ============ */
 const KEY = 'aql.v1';
@@ -1337,7 +1337,7 @@ function openImageDialog(prompt = '') {
 }
 
 async function generateImage() {
-  const prompt = ($('#imgPrompt').value || '').trim();
+  const raw = ($('#imgPrompt').value || '').trim();
   const model = ($('#imgModel') || {}).value || 'flux';
   const on = $('#imgSizes .chipbtn.is-on');
   const size = sizeOf(on ? on.dataset.size : 'square');
@@ -1346,6 +1346,28 @@ async function generateImage() {
   const out = $('#imgOut');
   const img = $('#imgResult');
   const btn = $('#btnImgGo');
+
+  let prompt = raw;
+  let translated = '';
+  if (hasArabic(raw)) {
+    status.className = 'hint';
+    status.textContent = 'بترجم الوصف للإنجليزي الأول…';
+    const tries = [
+      findEntry(catalog, state.settings.activeModelId),
+      findEntry(catalog, 'proxy:' + SHARED_MODEL),
+      defaultEntry(catalog, SHARED_MODEL)
+    ].filter(Boolean);
+    for (const entry of tries) {
+      try {
+        const r = await askWith(entry, [
+          { role: 'system', content: 'انت مترجم وصفي دقيق. بتترجم وصف الصور للإنجليزي من غير شرح.' },
+          { role: 'user', content: translationPrompt(raw) }
+        ], 200);
+        const en = cleanPrompt(r.text || '');
+        if (en && !hasArabic(en)) { prompt = en; translated = en; break; }
+      } catch (e) { /* جرّب الموديل اللي بعده */ }
+    }
+  }
 
   let url;
   try {
@@ -1357,7 +1379,7 @@ async function generateImage() {
   }
 
   status.className = 'hint';
-  status.textContent = 'بشتغل على الصورة… ممكن تاخد لحد ٣٠ ثانية.';
+  status.textContent = (translated ? 'الوصف اللي اتبعت: ' + translated + ' — ' : '') + 'بشتغل على الصورة… ممكن تاخد لحد ٣٠ ثانية.';
   out.hidden = true;
   if (btn) btn.disabled = true;
   try {
@@ -1380,12 +1402,13 @@ async function generateImage() {
     img.alt = prompt;
     out.hidden = false;
     lastImage = { url, name };
-    status.textContent = 'جاهزة · ' + Math.round(blob.size / 1024) + ' كيلوبايت · تقدر تنزّلها تحت.';
+    status.textContent = 'جاهزة · ' + Math.round(blob.size / 1024) + ' كيلوبايت · Pollinations/' + model +
+      (translated ? ' · الوصف: ' + translated : '') + ' · تقدر تنزّلها تحت.';
     const chat = currentChat();
-    chat.messages.push({ role: 'assistant', content: 'صورة: ' + prompt, ts: Date.now(), image: { url, prompt, name } });
+    chat.messages.push({ role: 'assistant', content: 'صورة: ' + raw, ts: Date.now(), image: { url, prompt: raw, sent: prompt, name } });
     save(); renderChats();
-    const node = addMessageNode('bot', 'صورة: ' + prompt, Date.now());
-    appendImageTo(node, { url, prompt, name });
+    const node = addMessageNode('bot', 'صورة: ' + raw, Date.now());
+    appendImageTo(node, { url, prompt: raw, name });
     scrollBottom();
   } catch (e) {
     status.className = 'hint bad';
