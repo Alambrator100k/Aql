@@ -5,10 +5,15 @@ compatibility_date = "2026-12-01"
 # مطلوب: من غير KV البروكسي بيرفض يخدم (fail closed)، لأن العدّاد والتحديات بيتخزنوا فيه.
 [[kv_namespaces]]
 binding = "RATE_KV"
-id = "<KV_NAMESPACE_ID>"
+id = "1c57aef2b2db41fc8fba2c35752d223d"
+
+# Workers AI لتوليد الصور على /v1/images (الخطة المجانية: 10,000 Neuron في اليوم)
+[ai]
+binding = "AI"
 
 [vars]
 ALLOWED_ORIGINS = "https://alambrator100k.github.io"
+IMAGE_DAILY = "40"
 PROOF_DIFFICULTY = "4"
 PER_KEY_DAILY = "150"
 GLOBAL_DAILY = "800"
