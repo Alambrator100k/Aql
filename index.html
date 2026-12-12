@@ -10,7 +10,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Rubik:wght@300;400;500;600;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="assets/app.css?v=0414j">
+<link rel="stylesheet" href="assets/app.css?v=0414k">
 </head>
 <body>
 
@@ -115,6 +115,8 @@
   </main>
 
   <form class="composer" id="composer" autocomplete="off">
+    <p id="groupStatus" class="group-status" role="status"></p>
+    <div class="group-reply-preview" id="groupReplyPreview" aria-live="polite"></div>
     <div class="upload-preview" id="uploadPreview" aria-live="polite"></div>
     <input id="imageUpload" type="file" accept="image/jpeg,image/png,image/webp" hidden>
     <div class="composer-box">
@@ -334,7 +336,7 @@
         <p class="hint">الفريق مقفول بكلمة سر. اكتبها مرة واحدة، وهتفضل مفتوحة في الجلسة دي.</p>
         <label class="field"><span>كلمة السر</span><input id="teamPass" type="password" autocomplete="off" spellcheck="false"></label>
         <button type="button" class="btn btn-primary wide" id="btnTeamUnlock">افتح الفريق</button>
-        <p class="hint" id="teamPassOut"></p>
+        <p class="hint" id="teamPassOut" role="status"></p>
       </div>
       <div id="teamBody" hidden>
         <p class="hint">كل موديل هيتكلم باسمه في الجروب. ابعت رأيك من نفس خانة الكتابة في أي وقت. رسائلك وردود الجروب بيتبعتوا للموديلات المشاركة. تشغيل الكل بيحتاج طلبات أكتر وممكن ياخد وقت.</p>
@@ -402,6 +404,6 @@
   </article>
 </template>
 
-<script type="module" src="assets/app.js?v=0414j"></script>
+<script type="module" src="assets/app.js?v=0414k"></script>
 </body>
 </html>
