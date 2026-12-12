@@ -9,7 +9,8 @@
 #
 # الحمايات:
 #   - الـjob ما بيشتغلش غير لو الـissue من صاحب المستودع (OWNER).
-#   - صلاحية contents: write على الـjob ده بس.
+#   - صلاحيات الـjob: contents: write (لـgit push) وissues: read (لقريعة الـissues وبس).
+#     مفيش أي صلاحية تانية، ومفيش أي صلاحية كتابة على الـissues.
 #   - المسار لازم يطابق قائمة مسموحة حرفيًا لهذا المستودع.
 #   - مرفوض أي مسار فيه ".." أو بيبدأ بـ"/" أو تحت ".github/".
 #   - التوكن ما بيتكتبش جوه أي ملف؛ المحتوى المكتوب هو جسم الـissue وبس.
@@ -23,6 +24,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      issues: read
     steps:
       - uses: actions/checkout@v4
       - name: Validate and write the allowlisted file
