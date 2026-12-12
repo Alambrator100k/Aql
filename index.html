@@ -10,7 +10,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Rubik:wght@300;400;500;600;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="assets/app.css?v=0413h">
+<link rel="stylesheet" href="assets/app.css?v=0413j">
 </head>
 <body>
 
@@ -130,6 +130,9 @@
         <svg><use href="#i-chip"/></svg>
         <select id="modelPick" aria-label="الموديل"></select>
       </label>
+      <button type="button" class="pill compare-btn" id="btnPolish" title="كتابة متقنة">
+        <svg><use href="#i-book"/></svg><span>كتابة متقنة</span>
+      </button>
       <button type="button" class="pill compare-btn" id="btnImage" title="ولّد صورة">
         <svg><use href="#i-spark"/></svg><span>صورة</span>
       </button>
@@ -154,12 +157,14 @@
     <button class="tab" data-tab="memory" role="tab">الذاكرة</button>
     <button class="tab" data-tab="notes" role="tab">ملاحظاتي</button>
     <button class="tab" data-tab="prompts" role="tab">برومتات</button>
+    <button class="tab" data-tab="library" role="tab">المكتبة</button>
   </div>
   <div class="drawer-body">
     <div class="pane is-on" data-pane="chats" id="paneChats"></div>
     <div class="pane" data-pane="memory" id="paneMemory"></div>
     <div class="pane" data-pane="notes" id="paneNotes"></div>
     <div class="pane" data-pane="prompts" id="panePrompts"></div>
+    <div class="pane" data-pane="library" id="paneLibrary"></div>
   </div>
   <div class="drawer-foot">
     <span class="muted">عقل v0.1 · بياناتك على جهازك</span>
@@ -376,6 +381,6 @@
   </article>
 </template>
 
-<script type="module" src="assets/app.js?v=0413h"></script>
+<script type="module" src="assets/app.js?v=0413j"></script>
 </body>
 </html>
