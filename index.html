@@ -10,7 +10,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Rubik:wght@300;400;500;600;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="assets/app.css?v=0414h">
+<link rel="stylesheet" href="assets/app.css?v=0414j">
 </head>
 <body>
 
@@ -326,7 +326,7 @@
 <dialog class="sheet" id="dlgCompare">
   <div class="sheet-inner">
     <header class="sheet-head">
-      <strong>الفريق · جولتين وحكم</strong>
+      <strong>الفريق · شات جماعي</strong>
       <button class="icon-btn" id="btnCompareClose" aria-label="إغلاق"><svg><use href="#i-close"/></svg></button>
     </header>
     <div class="sheet-body">
@@ -337,12 +337,13 @@
         <p class="hint" id="teamPassOut"></p>
       </div>
       <div id="teamBody" hidden>
-        <p class="hint">الموديلات بترد على بعض في جولتين، وبعدها موديل تاني بيحكم. صاحب الطرح بيرجع يرد في الجولة التانية. السؤال والردود السابقة بيتبعتوا للموديلات اللي تختارها. افتح سلسلة الفريق عشان تقرا النقاش بالترتيب.</p>
+        <p class="hint">كل موديل هيتكلم باسمه في الجروب. ابعت رأيك من نفس خانة الكتابة في أي وقت. رسائلك وردود الجروب بيتبعتوا للموديلات المشاركة. تشغيل الكل بيحتاج طلبات أكتر وممكن ياخد وقت.</p>
         <label class="field"><span>١) صاحب الطرح</span><select id="cmpA"></select></label>
         <label class="field"><span>٢) المشارك الأول</span><select id="cmpB"></select></label>
         <label class="field"><span>٣) المشارك التاني</span><select id="cmpRewrite"></select></label>
         <label class="field"><span>٤) الحكم النهائي</span><select id="cmpRev"></select></label>
-        <button type="button" class="btn btn-primary wide" id="btnRunCompare">شغّل الفريق</button>
+        <label class="team-all"><input type="checkbox" id="teamAll"><span id="teamAllCount">شغّل كل الموديلات المُجرّبة</span></label>
+        <button type="button" class="btn btn-primary wide" id="btnRunCompare">ابدأ الجروب</button>
         <p class="hint" id="cmpOut" hidden></p>
       </div>
       <div id="teamSteps" class="team-flow" hidden></div>
@@ -401,6 +402,6 @@
   </article>
 </template>
 
-<script type="module" src="assets/app.js?v=0414i"></script>
+<script type="module" src="assets/app.js?v=0414j"></script>
 </body>
 </html>
