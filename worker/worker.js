@@ -342,6 +342,19 @@ async function rdapAgeDays(domain) {
   return { ok: true, days, registered: reg.eventDate, registrar: (Array.isArray(j.entities) ? '' : '') };
 }
 
+
+// بحث urlscan.io العام: بيرجع سكانات موجودة عن الدومين من غير أي مفتاح
+async function urlscanLookup(domain) {
+  const r = await fetchText('https://urlscan.io/api/v1/search/?q=' + encodeURIComponent('domain:' + domain) + '&size=100', 8000);
+  if (!r.ok) return { ok: false, error: r.error || ('http ' + r.status) };
+  let j;
+  try { j = JSON.parse(r.text); } catch (e) { return { ok: false, error: 'bad json' }; }
+  const results = Array.isArray(j.results) ? j.results : [];
+  const malicious = results.filter(x => x && x.verdicts && (x.verdicts.overall && x.verdicts.overall.malicious || x.verdicts.urlscan && x.verdicts.urlscan.malicious));
+  const last = results.map(x => x.task && x.task.time).filter(Boolean).sort().pop() || null;
+  return { ok: true, total: j.total || results.length, scanned: results.length, malicious: malicious.length, lastScan: last };
+}
+
 export async function scanUrl(rawUrl) {
   const out = { url: rawUrl, verdict: 'unknown', score: 0, reasons: [], sources: {} };
   let u;
@@ -413,7 +426,15 @@ export async function scanUrl(rawUrl) {
     out.sources.openphish = { ok: false, error: feed.error || ('http ' + feed.status) };
   }
 
-  // 10) عمر الدومين من RDAP
+  // 10) urlscan.io بحث عام (من غير مفتاح)
+  if (labels.length >= 2) {
+    const us = await urlscanLookup(domain);
+    out.sources.urlscan = us;
+    if (us.ok && us.malicious > 0) add('urlscan_malicious', 45, 'urlscan.io عنده ' + us.malicious + ' سكان مصنّف خبيث للدومين ده');
+    else if (us.ok && us.scanned === 0) out.reasons.push({ id: 'urlscan_no_scans', weight: 0, detail: 'مفيش سكانات سابقة على urlscan للدومين' });
+  }
+
+  // 11) عمر الدومين من RDAP
   if (!/^\d{1,3}(\.\d{1,3}){3}$/.test(host) && labels.length >= 2) {
     const age = await rdapAgeDays(domain);
     if (age.ok) {
@@ -451,6 +472,85 @@ export async function scanHash(rawHash) {
   out.verdict = out.score >= 60 ? 'malicious' : 'unknown';
   out.note = 'غياب الهاش من القايمة الحديثة مش معناه إنه نضيف؛ القايمة بتغطي آخر فترة بس.';
   return out;
+}
+
+
+// ---- كشف الصور المولّدة بالـAI بموديل مفتوح على Hugging Face (من غير أي مزوّد مدفوع) ----
+// الموديل: umm-maybe/AI-image-detector (ViT مدرّب على صور AI مقابل صور حقيقية).
+const AI_IMAGE_MODELS = ['umm-maybe/AI-image-detector', 'Organika/sdxl-detector'];
+
+export async function scanImage(env, body) {
+  const out = { verdict: 'unknown', score: 0, model: '', labels: [], sources: {}, reasons: [] };
+  let bytes = null;
+  if (body && typeof body.image_b64 === 'string' && body.image_b64) {
+    try {
+      const bin = atob(body.image_b64.replace(/^data:[^,]*,/, ''));
+      bytes = Uint8Array.from(bin, c => c.charCodeAt(0));
+    } catch (e) {
+      out.reasons.push({ id: 'bad_base64', weight: 0, detail: 'الصورة مش base64 صالح' });
+      return out;
+    }
+  } else if (body && typeof body.url === 'string' && body.url) {
+    const r = await fetchText(body.url, 8000);
+    if (!r.ok) {
+      out.sources.image = { ok: false, error: r.error || ('http ' + r.status) };
+      return out;
+    }
+    bytes = new TextEncoder().encode(r.text);
+    out.sources.image = { ok: true, bytes: bytes.length };
+  } else {
+    out.reasons.push({ id: 'no_input', weight: 0, detail: 'ابعت url أو image_b64' });
+    return out;
+  }
+
+  const token = env.HF_TOKEN || '';
+  const model = String((body && body.model) || AI_IMAGE_MODELS[0]);
+  if (!AI_IMAGE_MODELS.includes(model)) {
+    out.reasons.push({ id: 'model_not_allowed', weight: 0, detail: 'الموديل مش في القايمة: ' + AI_IMAGE_MODELS.join(' / ') });
+    return out;
+  }
+  out.model = model;
+
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), 20000);
+  try {
+    const res = await fetch('https://router.huggingface.co/hf-inference/models/' + model, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/octet-stream', ...(token ? { Authorization: 'Bearer ' + token } : {}) },
+      body: bytes,
+      signal: ctl.signal
+    });
+    const text = await res.text();
+    if (!res.ok) {
+      out.sources.huggingface = { ok: false, status: res.status, error: text.slice(0, 200) };
+      return out;
+    }
+    let j;
+    try { j = JSON.parse(text); } catch (e) {
+      out.sources.huggingface = { ok: false, error: 'bad json' };
+      return out;
+    }
+    const arr = Array.isArray(j) ? (Array.isArray(j[0]) ? j[0] : j) : [];
+    const labels = arr.map(x => ({ label: String(x.label), score: Number(x.score) })).filter(x => Number.isFinite(x.score));
+    labels.sort((a, b) => b.score - a.score);
+    out.labels = labels;
+    out.sources.huggingface = { ok: true, status: res.status, token: !!token };
+    const ai = labels.find(l => /artificial|fake|ai|generated|sdxl|diffusion/i.test(l.label));
+    const real = labels.find(l => /human|real|photo|authentic/i.test(l.label));
+    const top = ai && (!real || ai.score >= real.score) ? ai : (real || ai);
+    if (top) {
+      out.score = Math.round(top.score * 100);
+      out.verdict = top === ai ? 'ai_generated' : 'real_photo';
+      out.reasons.push({ id: top === ai ? 'model_says_ai' : 'model_says_real', weight: out.score, detail: top.label + ' بثقة ' + out.score + '%' });
+    }
+    out.note = 'النتيجة من موديل مفتوح على Hugging Face، مش حكم قاطع؛ الصور المعدّلة أو المضغوطة بتقلل الدقة.';
+    return out;
+  } catch (e) {
+    out.sources.huggingface = { ok: false, error: String((e && e.name) || e) };
+    return out;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 // ---- عدادات ساخنة في ذاكرة الـisolate، والسكب على KV كل شوية ----
@@ -637,7 +737,8 @@ export default {
     }
 
     const text = await request.text();
-    if (text.length > MAX_BODY_BYTES) {
+    const cap = isScan && url.pathname.endsWith('/scan/image') ? 3 * 1024 * 1024 : MAX_BODY_BYTES;
+    if (text.length > cap) {
       return json({ error: { message: 'الطلب أكبر من المسموح (٦٤ كيلو).' } }, 413, cors);
     }
 
@@ -648,6 +749,10 @@ export default {
 
     if (url.pathname === '/v1/scan/url' || url.pathname === '/scan/url') {
       const r = await scanUrl(String(body.url || ''));
+      return json(r, 200, { ...cors, 'X-Aql-Kv': kvHeader(st) });
+    }
+    if (url.pathname === '/v1/scan/image' || url.pathname === '/scan/image') {
+      const r = await scanImage(env, body);
       return json(r, 200, { ...cors, 'X-Aql-Kv': kvHeader(st) });
     }
     if (url.pathname === '/v1/scan/hash' || url.pathname === '/scan/hash') {
