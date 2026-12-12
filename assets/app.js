@@ -1,27 +1,35 @@
-import { MODELS, LocalEngine, RemoteEngine } from './engines.js?v=0413i';
-import { createSkills } from './skills.js?v=0413i';
-import { detectSkill, fallbackReply } from './router.js?v=0413i';
+import { MODELS, LocalEngine, RemoteEngine } from './engines.js?v=0413j';
+import { createSkills } from './skills.js?v=0413j';
+import { detectSkill, fallbackReply } from './router.js?v=0413j';
 import {
   KEY_PROVIDERS, provider as keyProvider, maskKey, validateEntry, makeEntry,
   upsertKey, removeKey, keysByScope, activeKey, describeActive, engineConfigFromKey, testKey, resolveEngine, modelsFor
-} from './keys.js?v=0413i';
-import { SHARED_PROXY_URL, SHARED_MODEL } from './config.js?v=0413i';
-import { buildCatalog, findEntry, defaultEntry, enginePlan, canAnswer } from './catalog.js?v=0413i';
-import { PROMPTS, PROMPT_CATEGORIES, searchPrompts } from './prompts.js?v=0413i';
-import { imageRequestBody, imageError, fileNameFor, imageIntent, IMAGE_MODELS, IMAGE_SIZES, sizeOf } from './images.js?v=0413i';
-import { proofFor } from './proof.js?v=0413i';
-import { buildChain, nextCandidate, shouldRetry, failureLine } from './fallback.js?v=0413i';
-import { crewReviewPrompt, pickReviewer, crewSummary, crewHeadline } from './crew.js?v=0413i';
+} from './keys.js?v=0413j';
+import { SHARED_PROXY_URL, SHARED_MODEL } from './config.js?v=0413j';
+import { buildCatalog, findEntry, defaultEntry, enginePlan, canAnswer } from './catalog.js?v=0413j';
+import { PROMPTS, PROMPT_CATEGORIES, searchPrompts } from './prompts.js?v=0413j';
+import { imageRequestBody, imageError, fileNameFor, imageIntent, IMAGE_MODELS, IMAGE_SIZES, sizeOf } from './images.js?v=0413j';
+import { proofFor } from './proof.js?v=0413j';
+// المكتبة اختيارية في التحميل: لو الملف مش منشور، الصفحة كلها تفضل شغالة.
+const libMod = await import('./library.js?v=0413j').catch(() => null);
+const loadLibrary = libMod ? libMod.loadLibrary : async () => ({ skills: [], animations: [], prompts: [], ok: false, errors: ['library-unavailable'] });
+const buildIndex = libMod ? libMod.buildIndex : () => [];
+const libSearch = libMod ? libMod.search : () => [];
+const kindLabel = libMod ? libMod.kindLabel : () => '';
+const codeItem = libMod ? libMod.codeItem : () => null;
+const itemLink = libMod ? libMod.itemLink : () => '';
+import { buildChain, nextCandidate, shouldRetry, failureLine } from './fallback.js?v=0413j';
+import { crewReviewPrompt, pickReviewer, crewSummary, crewHeadline } from './crew.js?v=0413j';
 // ملف الفريق بيتحمّل بشكل اختياري: لو مش منشور، الصفحة كلها تفضل شغالة عادي.
-const teamMod = await import('./team.js?v=0413i').catch(() => null);
+const teamMod = await import('./team.js?v=0413j').catch(() => null);
 const TEAM_STEPS = teamMod ? teamMod.TEAM_STEPS : [];
 const unlockTeamApi = teamMod ? teamMod.unlockTeam : async () => ({ ok: false });
 const pickThree = teamMod ? teamMod.pickThree : () => [];
 const draftMessages = teamMod ? teamMod.draftMessages : () => [];
 const critiqueMessages = teamMod ? teamMod.critiqueMessages : () => [];
 const reviewMessages = teamMod ? teamMod.reviewMessages : () => [];
-import { isConfigured, applyProvider } from './remote.js?v=0413i';
-import { VERSIONS, CURRENT_VERSION } from './changelog.js?v=0413i';
+import { isConfigured, applyProvider } from './remote.js?v=0413j';
+import { VERSIONS, CURRENT_VERSION } from './changelog.js?v=0413j';
 
 /* ============ التخزين ============ */
 const KEY = 'aql.v1';
@@ -354,6 +362,92 @@ function renderCompare(question, results, review = null, summary = null) {
   return node;
 }
 
+/* ============ مكتبة المهارات ============ */
+let libraryItems = [];
+let libraryState = { loaded: 0, total: 0, ok: false, errors: [] };
+
+async function initLibrary() {
+  try {
+    const data = await loadLibrary({
+      onProgress(n, total) {
+        libraryState = { ...libraryState, loaded: n, total };
+        const el2 = document.querySelector('#libStatus');
+        if (el2) el2.textContent = 'بحمّل المكتبة… ' + n + '/' + total;
+      }
+    });
+    libraryItems = buildIndex(data);
+    libraryState = { loaded: data.skills.length + data.animations.length + data.prompts.length, total: data.skills.length + data.animations.length + data.prompts.length, ok: data.ok, errors: data.errors };
+    renderLibrary();
+  } catch (e) {
+    libraryState = { ...libraryState, ok: false, errors: [String((e && e.message) || e)] };
+    renderLibrary();
+  }
+}
+
+function libraryCredit(item) {
+  if (!item) return '';
+  const link = itemLink(item);
+  return kindLabel(item.kind) + ': ' + item.title + ' (' + item.id + ')' + (link ? ' — ' + link : '');
+}
+
+function renderLibrary() {
+  const pane = document.querySelector('#paneLibrary');
+  if (!pane) return;
+  if (!pane.dataset.ready) {
+    pane.dataset.ready = '1';
+    pane.innerHTML = '';
+    const status = document.createElement('div');
+    status.className = 'muted';
+    status.id = 'libStatus';
+    status.style.margin = '4px 2px 8px';
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.id = 'libSearch';
+    input.placeholder = 'دور في المكتبة… (عربي أو إنجليزي)';
+    input.style.cssText = 'height:38px;border-radius:10px;border:1px solid var(--line-soft);background:var(--ink-3);color:var(--txt);padding:0 10px;font:inherit;font-size:.82rem';
+    const list = document.createElement('div');
+    list.id = 'libResults';
+    list.style.cssText = 'display:flex;flex-direction:column;gap:6px;margin-top:8px';
+    pane.append(status, input, list);
+    input.addEventListener('input', () => paintLibrary(input.value));
+  }
+  const st = document.querySelector('#libStatus');
+  if (st) {
+    if (!libraryState.ok) st.textContent = 'المكتبة مش متاحة دلوقتي — المهارات المحلية شغالة عادي.';
+    else st.textContent = libraryItems.length + ' عنصر في المكتبة';
+  }
+  paintLibrary((document.querySelector('#libSearch') || {}).value || '');
+}
+
+function paintLibrary(query) {
+  const list = document.querySelector('#libResults');
+  if (!list) return;
+  list.innerHTML = '';
+  if (!libraryItems.length) return;
+  const hits = query && query.trim() ? libSearch(libraryItems, query, 25) : libraryItems.slice(0, 25);
+  for (const it of hits) {
+    const b = document.createElement('button');
+    b.className = 'item';
+    b.innerHTML = '<span><strong>' + escapeHtml(it.title) + '</strong> · ' + kindLabel(it.kind) + '</span>';
+    b.title = it.desc || '';
+    const sub = document.createElement('div');
+    sub.className = 'muted';
+    sub.style.cssText = 'font-size:.72rem;margin-top:2px';
+    sub.textContent = it.desc || '';
+    b.appendChild(sub);
+    b.addEventListener('click', () => {
+      el.input.value = it.kind === 'anim'
+        ? 'استخدم أنيميشن «' + it.title + '» من المكتبة (' + it.id + ') واديني الكود كامل.'
+        : it.kind === 'skill'
+          ? 'استخدم مهارة «' + it.title + '» من المكتبة (' + it.id + ') وساعدني أطبقها.'
+          : 'استخدم برومبت «' + it.title + '» من المكتبة (' + it.id + ') على اللي هبعته بعدين.';
+      autoGrow(); updateSendState(); el.input.focus();
+      closeDrawer();
+    });
+    list.appendChild(b);
+  }
+}
+
 /* ============ بناء الرسائل ============ */
 function systemPrompt() {
   const lenLine = state.settings.len === 'long'
@@ -383,8 +477,20 @@ ${notes ? '\nملاحظاته المحفوظة:\n' + notes : ''}
 تاريخ النهاردة: ${new Date().toLocaleDateString('ar-EG', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}.`;
 }
 
+function libraryContext(chat) {
+  if (!libraryItems.length) return '';
+  const last = [...chat.messages].reverse().find(m => m.role === 'user');
+  if (!last) return '';
+  const hit = codeItem(libraryItems, last.content);
+  if (!hit) return '';
+  const code = String(hit.code || '').slice(0, 1500);
+  return '\n\nمن مكتبة عقل (عنصر حقيقي، استخدمه زي ما هو لو مناسب ومتخترعش بديل):\n' +
+    '- ' + hit.id + ' · ' + hit.title + (hit.url ? ' · ' + hit.url : '') + '\n' +
+    (code ? 'الكود:\n```css\n' + code + '\n```' : hit.desc || '');
+}
+
 function buildMessages(chat, extra = []) {
-  const msgs = [{ role: 'system', content: systemPrompt() }];
+  const msgs = [{ role: 'system', content: systemPrompt() + libraryContext(chat) }];
   const recent = chat.messages.filter(m => m.role === 'user' || m.role === 'assistant').slice(-12);
   for (const m of recent) {
     msgs.push({ role: m.role, content: m.clean || m.content });
@@ -686,8 +792,12 @@ async function streamReply(chat) {
     botMsg.clean = botMsg.content;
     if (noteLine) botMsg.note = noteLine;
     if (!botMsg.content) botMsg.content = 'معلش، محصلش رد. جرّب تاني أو ابعت السؤال بشكل أبسط.';
+    const lastUser = [...chat.messages].reverse().find(m => m.role === 'user');
+    const usedItem = libraryItems.length && lastUser ? codeItem(libraryItems, lastUser.content) : null;
+    if (usedItem) botMsg.library = { id: usedItem.id, title: usedItem.title, kind: usedItem.kind, link: itemLink(usedItem) };
     if (node) {
       body.innerHTML = mdToHtml(botMsg.content);
+      if (botMsg.library) body.insertBefore(noteEl(libraryCredit(usedItem)), body.firstChild);
       if (botMsg.note) body.insertBefore(noteEl(botMsg.note), body.firstChild);
       if (botMsg.tool) body.appendChild(toolCardEl(botMsg.tool));
     }
@@ -1015,6 +1125,7 @@ function bindSettings() {
     kf.hidden = true;
     fillSettings();
     refreshCatalog();
+  initLibrary();
     try { ensureRemoteEngine(); } catch (e) {}
   });
   $('#kfCancel').addEventListener('click', () => { kf.hidden = true; });
@@ -1520,6 +1631,29 @@ async function generateImage() {
   }
 }
 
+async function polishText() {
+  const text = el.input.value.trim();
+  if (!text) { el.input.focus(); return; }
+  const entry = findEntry(catalog, state.settings.activeModelId) || defaultEntry(catalog, SHARED_MODEL);
+  const libPrompt = libraryItems.length ? (libSearch(libraryItems, 'كتابة تحسين', 1)[0] || null) : null;
+  const scaffolding = libPrompt ? '\nاستخدم روح البرومبت ده من المكتبة (' + libPrompt.id + '): ' + String(libPrompt.desc || '').slice(0, 300) : '';
+  const chat = currentChat();
+  chat.messages.push({ role: 'user', content: text, ts: Date.now() });
+  addMessageNode('user', text, Date.now());
+  const node = addMessageNode('bot', '', Date.now());
+  const body = node.querySelector('.msg-body');
+  body.innerHTML = '<span class="typing"><i></i><i></i><i></i></span>';
+  const r = await askWith(entry, [
+    { role: 'system', content: 'انت محرر لغوي. حسّن النص اللي هيجي: نفس اللغة اللي اتكتب بيها، نفس صوت الكاتب، من غير مقدمات ولا تعليق. رد بالنص المحسّن بس.' + scaffolding },
+    { role: 'user', content: text }
+  ], 700);
+  const out = r.error ? 'تعذر: ' + r.error : (r.text || '');
+  body.innerHTML = mdToHtml(out);
+  chat.messages.push({ role: 'assistant', content: out, ts: Date.now() });
+  save(); renderChats(); scrollBottom();
+}
+
+if ($('#btnPolish')) $('#btnPolish').addEventListener('click', polishText);
 if ($('#btnImage')) $('#btnImage').addEventListener('click', () => openImageDialog(''));
 if ($('#btnImgClose')) $('#btnImgClose').addEventListener('click', () => document.querySelector('#dlgImage').close());
 if ($('#btnImgGo')) $('#btnImgGo').addEventListener('click', generateImage);
