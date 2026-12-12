@@ -1,7 +1,7 @@
 # قائمة النشر
 
-آخر نسخة على اللينك: **v0.2** (متحقق منها)
-النسخة الجاهزة: **v0.2.1** — إصلاح رد المحرك المش محمّل
+آخر نسخة على اللينك: **v0.2.1**
+النسخة الجاهزة: **v0.3** — المحرك السحابي بمفتاح مجاني كمسار أول
 
 ## إزاي النشر بيحصل
 كل ملف ليه issue عنوانه `LIBFILE:<path>:<n>` وجسمه محتوى الملف (من غير سطر أخير — الـworkflow بيلزق من غير ما يضيف).
@@ -11,9 +11,12 @@
 
 | الملف | إيه الجديد |
 | --- | --- |
-| `assets/router.js` | جديد: راوتر المهارات (دالة نقية بدون DOM) |
+| `assets/remote.js` | جديد: مزودين مجانيين + اختتبار الاتصال (دالة نقية) |
+| `assets/router.js` | راوتر المهارات + الرد البديل لما مفيش محرك |
 | `assets/app.js` | بيستخدم الراوتر + رد واضح لو المحرك مش محمّل بدل ما يبدأ تحميل من نفسه |
 | `tests/router.test.mjs` | ١٩ اختبار للراوتر (توجيه + الرد البديل) |
+| `tests/remote.test.mjs` | جديد: ١٠ اختبارات للمحرك السحابي |
+| `assets/app.css` | ستايل أزرار المزودين وشرح المفتاح |
 | `README.md` | قسم الاختبارات + جدول الميزات (١٤ مهارة، مهارات فورية) |
 | `ROADMAP.md` | سجل v0.2 |
 | `package.json` | الإصدار 0.2.0 |
@@ -22,14 +25,17 @@
 
 ```
 SHA256 (بايتات الملف المحلي؛ الملف على جيت هاب أقل بايت واحد = السطر الأخير)
-de451099adc9ef4d3a64c461b55f1e97c9915a21e9e0596e07d27da73620206f  index.html
-6fd04aa65101fd45c2122fafe9db452304308ad8d3b353a7f0fa3c8e784d7b19  README.md
-bee45b6c1bd3369fdf4b47bddf8fbf78c3beb2f07bf63e3784ee0cabc5cd55f2  ROADMAP.md
+6fa93fdabb6562ff3708a6c187ac49f06565a793ded4ee719683a75f9320f3be  index.html
+01208b3caec9c19c2bee50def5d72ca3c78a96b0670d0f6d0c9cf78fceeb108e  README.md
+9eb51fa4f8ea6462d6e95f015c5f1edf1b542cd5f314d39e2841c0775686530c  ROADMAP.md
 4c17c45f88e531c510249bf5bbbe4c10aa3635243a5bfd03da0333aeb932c99d  SKILLS.md
 40649d44fb3ee46b4824843d3e019581ae4a18fa5fad104097564f138882710b  package.json
 d919b607fe4c1e8a0bb8d8e4b2e95f99d878d02bbb373b8acd00a1d9db9337d1  router.js
-1ea183f0e1e3a6c456dbbbdb5ecead34591175fded5771d23c3c8eee82a24db7  app.js
+d022c3133843f62da35747ee07acfc0bb4419f9cd5656ba7b66a8887ae630e9e  remote.js
+0ec220958c6bd88c0e1a658b24a5ffc83b54ef9db70c02e568700292e33a7428  app.js
+186a8ba98c20107f1b57df9cf5e44ac5b58cfd781b10dec142ed006b6d21ed67  app.css
 336212cf402537509c0a01a7897029e7c39968f7ae857f52a468ed424625860e  router.test.mjs
+784746245584ac5a8b9449f4a6a1a5351c2e7ed16b0e3b3740b7bdcd4f2b6dc8  remote.test.mjs
 ```
 
 ## درس اتعلمناه
