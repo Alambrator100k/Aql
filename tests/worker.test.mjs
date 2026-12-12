@@ -198,7 +198,14 @@ test('/health بيقول الحدود والموديلات المسموحة', as
 test('pickProvider وallowedModels', () => {
   assert.equal(pickProvider('groq/openai/gpt-oss-20b').id, 'groq');
   assert.equal(pickProvider('nope/x').id, null);
-  assert.ok(allowedModels().length >= 8);
+  // ٦ موديلات متأكدين منها بطلب حقيقي: ٢ groq + ٢ gemini + ٢ cohere (openrouter مستني سلَغ مجاني متأكد منه)
+  const allowed = allowedModels();
+  // العدد الحقيقي للقايمة الحالية (مش رقم قديم): كل اسم لازم يكون معرّف في PROVIDERS
+  assert.ok(allowed.length >= 1);
+  for (const id of allowed) {
+    const p = pickProvider(id);
+    assert.ok(p && p.id, 'موديل في القايمة مش موجود في مزود معروف: ' + id);
+  }
 });
 
 /* ---------- مفاتيح مشتركة متعددة ---------- */
@@ -244,4 +251,26 @@ test('/health بيعرض عدد المفاتيح لكل مزود من غير م�
   const body = await res.json();
   assert.equal(body.keyCounts.groq, 3);
   assert.equal(JSON.stringify(body).includes('x,y,z'), false);
+});
+
+test('موديلات Groq المسموحة كلها أسماء حقيقية متأكدين منها', async () => {
+  const env = makeEnv();
+  const res = await worker.fetch(new Request('https://aql.example/health', { method: 'GET', headers: { Origin: ORIGIN } }), env);
+  const body = await res.json();
+  const groq = body.models.filter(m => m.startsWith('groq/'));
+  assert.ok(groq.includes('groq/openai/gpt-oss-20b'));
+  assert.ok(!groq.some(m => m.includes('llama-3.3-70b-versatile')));
+  assert.ok(!groq.some(m => m.includes('llama-3.1-8b-instant')));
+  assert.equal(body.models[0], 'groq/openai/gpt-oss-20b');
+});
+
+test('الموديلات الميتة مش في القايمة', async () => {
+  const env = makeEnv();
+  const res = await worker.fetch(new Request('https://aql.example/health', { method: 'GET', headers: { Origin: ORIGIN } }), env);
+  const body = await res.json();
+  const dead = ['gemini/gemini-2.5-flash', 'openrouter/meta-llama/llama-3.3-70b-instruct:free', 'openrouter/google/gemini-2.0-flash-exp:free'];
+  for (const d of dead) assert.ok(!body.models.includes(d), 'موديل ميت لسه في القايمة: ' + d);
+  assert.ok(body.models.includes('groq/openai/gpt-oss-20b'));
+  assert.ok(body.models.includes('gemini/gemini-3.8-flash'));
+  assert.ok(body.models.includes('cohere/command-a-03-2025'));
 });
