@@ -236,6 +236,39 @@ async function handleImage(env, body, cors) {
   return json({ error: { message: 'رد غير متوقع من موديل الصور.' } }, 502, cors);
 }
 
+// ---- قفل الفريق: التحقق من الباسورد هنا في السيرفر، عشان ما يبقاش في ملف منشور ----
+function timingSafeEqual(a, b) {
+  const x = String(a || '').toLowerCase();
+  const y = String(b || '').toLowerCase();
+  let diff = x.length ^ y.length;
+  const n = Math.max(x.length, y.length, 1);
+  for (let i = 0; i < n; i++) {
+    diff |= (x.charCodeAt(i % (x.length || 1)) || 0) ^ (y.charCodeAt(i % (y.length || 1)) || 0);
+  }
+  return diff === 0;
+}
+
+async function handleUnlock(request, env, cors) {
+  const expected = String(env.TEAM_PASSWORD_SHA256 || '').trim().toLowerCase();
+  if (!expected) {
+    return json({ ok: false, error: { message: 'قفل الفريق مش متظبط: TEAM_PASSWORD_SHA256 ناقص.' } }, 503, cors);
+  }
+  // حد قاسي لكل IP: 10 محاولات في الدقيقة
+  const ip = request.headers.get('CF-Connecting-IP') || 'unknown';
+  const minute = Math.floor(Date.now() / 60000);
+  const rl = await bump(env, `unlock:${ip}:${minute}`, num(env.UNLOCK_PER_MINUTE, 10), 120);
+  if (!rl.ok) {
+    return json({ ok: false, error: { message: 'محاولات كتير على كلمة السر. استنى دقيقة.' } }, 429, cors);
+  }
+  let body = null;
+  try { body = await request.json(); } catch (e) { body = null; }
+  const password = String((body && body.password) || '');
+  if (!password) return json({ ok: false }, 200, cors);
+  const digest = await sha256Hex(password);
+  // مفيش أي تسجيل للقيمة اللي اتكتبت ولا للـhash
+  return json({ ok: timingSafeEqual(digest, expected) }, 200, cors);
+}
+
 async function bump(env, key, limit, ttl) {
   const cur = parseInt((await env.RATE_KV.get(key)) || '0', 10);
   if (cur >= limit) return { ok: false, used: cur };
@@ -287,6 +320,11 @@ export default {
 
     const isChat = url.pathname.endsWith('/chat/completions');
     const isImage = url.pathname === '/v1/images' || url.pathname === '/images';
+    // قفل الفريق: من غير تحدي PoW، لكن بحد محاولات قاسي لكل IP
+    if (url.pathname === '/v1/team/unlock' && request.method === 'POST') {
+      return handleUnlock(request, env, cors);
+    }
+
     if (request.method !== 'POST' || (!isChat && !isImage)) {
       return json({ error: { message: 'استخدم POST على /v1/chat/completions أو /v1/images' } }, 404, cors);
     }
