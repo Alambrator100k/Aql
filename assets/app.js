@@ -1,6 +1,7 @@
 import { MODELS, LocalEngine, RemoteEngine } from './engines.js';
 import { createSkills } from './skills.js';
 import { detectSkill, fallbackReply } from './router.js';
+import { PROVIDERS, applyProvider, isConfigured, testConnection } from './remote.js';
 import { PROMPTS, PROMPT_CATEGORIES, searchPrompts } from './prompts.js';
 
 /* ============ التخزين ============ */
@@ -602,15 +603,16 @@ function renderTools() {
 }
 
 /* ============ الإعدادات ============ */
-function bindSettings() {
+function fillSettings() {
   const s = state.settings;
   const setModel = $('#setModel');
-  setModel.innerHTML = '';
-  for (const m of MODELS) {
-    const o = document.createElement('option');
-    o.value = m.id;
-    o.textContent = `${m.label} · ${m.size}`;
-    setModel.appendChild(o);
+  if (!setModel.options.length) {
+    for (const m of MODELS) {
+      const o = document.createElement('option');
+      o.value = m.id;
+      o.textContent = `${m.label} · ${m.size}`;
+      setModel.appendChild(o);
+    }
   }
   setModel.value = s.model;
   $('#setEngine').value = s.engine;
@@ -621,6 +623,13 @@ function bindSettings() {
   $('#setApiKey').value = s.apiKey;
   $('#setApiModel').value = s.apiModel;
   toggleRemoteFields();
+}
+
+function bindSettings() {
+  const s = state.settings;
+  fillSettings();
+  if (bindSettings.done) return;
+  bindSettings.done = true;
 
   setModel.addEventListener('change', () => {
     s.model = setModel.value;
@@ -644,6 +653,39 @@ function bindSettings() {
       save();
     });
   }
+  document.querySelectorAll('[data-preset]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const id = btn.dataset.preset;
+      Object.assign(s, applyProvider(s, id));
+      save();
+      $('#setEngine').value = 'remote';
+      $('#setApiBase').value = s.apiBase;
+      $('#setApiModel').value = s.apiModel;
+      toggleRemoteFields();
+      const out = $('#remoteTestOut');
+      out.hidden = false;
+      out.className = '';
+      const p = PROVIDERS.find(x => x.id === id);
+      out.textContent = 'تم تعبئة بيانات ' + (p ? p.title : id) + '. باقي إنك تحط المفتاح وتضغط «اختبر الاتصال».';
+    });
+  });
+
+  $('#btnTestRemote').addEventListener('click', async () => {
+    const out = $('#remoteTestOut');
+    out.hidden = false;
+    out.className = '';
+    out.textContent = 'بجرّب الاتصال…';
+    const res = await testConnection({
+      apiBase: s.apiBase, apiKey: s.apiKey, apiModel: s.apiModel
+    });
+    out.className = res.ok ? 'ok' : 'bad';
+    out.textContent = (res.ok ? '✓ ' : '✕ ') + res.message;
+    if (res.ok) {
+      engine = null;
+      ensureRemoteEngine();
+    }
+  });
+
   $('#btnExport').addEventListener('click', () => {
     const blob = new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' });
     const a = document.createElement('a');
@@ -748,9 +790,18 @@ if (state.settings.engine === 'remote' && state.settings.apiKey) { try { ensureR
     setEngineCard('المحرك المحلي جاهز للتحميل', 'اضغط «حمّل المحرك» وخلّي الصفحة مفتوحة لحد ما يخلص. بعد كده كل حاجة بتشتغل على جهازك.', '');
     setChip('جاهز للتحميل', false);
   } else {
-    setEngineCard('المحرك المحلي مش مدعوم في المتصفح ده',
-      (s.reason || '') + ' كل المهارات شغالة عادي من غير موديل (حساب، تواريخ، لينك، ألوان، JSON). لو عايز المحرك: افتح اللينك في Chrome حديث، أو استخدم محرك بمفتاحك.', '');
+    setEngineCard('جهازك مش بيدعم المحرك المحلي',
+      'المتصفح ده مش موفّر كارت شاشة للمحرك المحلي، فمش هيشتغل عليه. الحل الجاهز: مفتاح مجاني من Groq — بتلصقه مرة واحدة في الإعدادات والكلام بيشتغل فورًا، والمفتاح بيفضل على جهازك. وكل المهارات شغالة من غير أي مفتاح.', '');
     setChip('وضع المهارات', true);
     el.pill.textContent = 'مهارات محلية';
+    el.btnLoad.hidden = true;
+    el.btnAlt.textContent = 'شغّل بمفتاح مجاني';
+    el.btnAlt.classList.remove('btn-ghost');
+    el.btnAlt.classList.add('btn-primary');
+    if (!isConfigured(state.settings)) {
+      Object.assign(state.settings, applyProvider(state.settings, 'groq'));
+      save();
+      bindSettings();
+    }
   }
 })();
