@@ -55,6 +55,7 @@ body::before{
   z-index:0;
 }
 .sprite{position:absolute;width:0;height:0;overflow:hidden}
+[hidden]{display:none !important}
 svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;flex:0 0 auto}
 button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
 a{color:inherit}
