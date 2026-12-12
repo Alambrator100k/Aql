@@ -1,7 +1,7 @@
 # قائمة النشر
 
-آخر نسخة على اللينك: **v0.2.1**
-النسخة الجاهزة: **v0.3** — المحرك السحابي بمفتاح مجاني كمسار أول
+آخر نسخة على اللينك: **v0.3**
+النسخة الجاهزة: **v0.4** — مدير مفاتيح + كود بروكسي Cloudflare
 
 ## إزاي النشر بيحصل
 كل ملف ليه issue عنوانه `LIBFILE:<path>:<n>` وجسمه محتوى الملف (من غير سطر أخير — الـworkflow بيلزق من غير ما يضيف).
@@ -11,7 +11,12 @@
 
 | الملف | إيه الجديد |
 | --- | --- |
-| `assets/remote.js` | جديد: مزودين مجانيين + اختتبار الاتصال (دالة نقية) |
+| `assets/keys.js` | جديد: مدير المفاتيح (تحقق، أولويات، اختبار) |
+| `assets/config.js` | جديد: مكان رابط البروكسي |
+| `worker/worker.js` | جديد: بروكسي Cloudflare |
+| `worker/wrangler.toml` | جديد: إعدادات النشر |
+| `worker/README.md` | جديد: خطوات النشر |
+| `tests/keys.test.mjs` | جديد: ١٣ اختبار للمفاتيح |
 | `assets/router.js` | راوتر المهارات + الرد البديل لما مفيش محرك |
 | `assets/app.js` | بيستخدم الراوتر + رد واضح لو المحرك مش محمّل بدل ما يبدأ تحميل من نفسه |
 | `tests/router.test.mjs` | ١٩ اختبار للراوتر (توجيه + الرد البديل) |
@@ -25,17 +30,22 @@
 
 ```
 SHA256 (بايتات الملف المحلي؛ الملف على جيت هاب أقل بايت واحد = السطر الأخير)
-6fa93fdabb6562ff3708a6c187ac49f06565a793ded4ee719683a75f9320f3be  index.html
-01208b3caec9c19c2bee50def5d72ca3c78a96b0670d0f6d0c9cf78fceeb108e  README.md
-9eb51fa4f8ea6462d6e95f015c5f1edf1b542cd5f314d39e2841c0775686530c  ROADMAP.md
+0321592efcaf4fa181f2488b9c1ab77ef26acd2a6e9dd6cc421d57715dc3f415  index.html
+594fe087466cda7609f4626ad72dba316ce37cd5066d83464d6ce18872da7401  README.md
+e31889fa435fa90611ef60bd54feb4daa00df11cd6cd56ea937fa26792a0aa1c  ROADMAP.md
 4c17c45f88e531c510249bf5bbbe4c10aa3635243a5bfd03da0333aeb932c99d  SKILLS.md
 40649d44fb3ee46b4824843d3e019581ae4a18fa5fad104097564f138882710b  package.json
-d919b607fe4c1e8a0bb8d8e4b2e95f99d878d02bbb373b8acd00a1d9db9337d1  router.js
-d022c3133843f62da35747ee07acfc0bb4419f9cd5656ba7b66a8887ae630e9e  remote.js
-0ec220958c6bd88c0e1a658b24a5ffc83b54ef9db70c02e568700292e33a7428  app.js
-186a8ba98c20107f1b57df9cf5e44ac5b58cfd781b10dec142ed006b6d21ed67  app.css
-336212cf402537509c0a01a7897029e7c39968f7ae857f52a468ed424625860e  router.test.mjs
-784746245584ac5a8b9449f4a6a1a5351c2e7ed16b0e3b3740b7bdcd4f2b6dc8  remote.test.mjs
+d919b607fe4c1e8a0bb8d8e4b2e95f99d878d02bbb373b8acd00a1d9db9337d1  assets/router.js
+99ed9fddb056b478e253fe1f05d2dae1a46e57ac7fecb736182db6fec491bd98  assets/keys.js
+b8e41aa4f347c8cae4daa12efba75189aeee94765ea040e34880f77784681b35  assets/config.js
+66e1dfcd0e88d2f40e6304ea260536d71c7fb977c06c716bbdd4bc201d954c39  assets/app.js
+e8776f9b8b48e1bbe7cb0a509fc3c8051292c70151196e3c68a1dd66061d1726  assets/app.css
+336212cf402537509c0a01a7897029e7c39968f7ae857f52a468ed424625860e  tests/router.test.mjs
+784746245584ac5a8b9449f4a6a1a5351c2e7ed16b0e3b3740b7bdcd4f2b6dc8  tests/remote.test.mjs
+7d11f60bf5a71439b1d24e5a717ca6e2a536041d2240cc1972bd1102bcc93f18  tests/keys.test.mjs
+235178af6b63297c90eae1dbc4a46d68c04d28be1c9c3358ad4321342ea502d2  worker/worker.js
+3f28c33140d2c796c79a016847a18e0fbb200e62dcbd4fbb84df9867974673b8  worker/wrangler.toml
+f65ec3b273c0a59d1b0ad308e5223bbc6093f750f3da89f96f0ba0a5d9743446  worker/README.md
 ```
 
 ## درس اتعلمناه
