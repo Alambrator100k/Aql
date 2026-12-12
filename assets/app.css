@@ -408,3 +408,27 @@ legend{font-size:.74rem;color:var(--gold-2);letter-spacing:.06em;margin-bottom:2
 .cmp-card h5{margin:0 0 6px;font-size:.74rem;color:var(--gold-2);direction:ltr;text-align:right}
 .cmp-card .cmp-body{font-size:.88rem;line-height:1.8;white-space:pre-wrap}
 .cmp-card .cmp-meta{font-size:.68rem;color:var(--txt-3);margin-top:6px}
+
+/* ===== توليد الصور ===== */
+.chiprow{display:flex;gap:6px;flex-wrap:wrap}
+.chipbtn{font:inherit;font-size:.76rem;padding:6px 11px;border-radius:999px;border:1px solid var(--line);background:var(--ink-3);color:var(--txt-2);cursor:pointer}
+.chipbtn.is-on{border-color:var(--gold);color:var(--gold);background:rgba(230,192,118,.1)}
+.field textarea{width:100%;border-radius:12px;border:1px solid var(--line-soft);background:var(--ink-3);color:var(--txt);padding:10px;font:inherit;font-size:.86rem;resize:vertical;line-height:1.7}
+.field textarea:focus{outline:none;border-color:var(--gold)}
+.imgout{display:flex;flex-direction:column;gap:10px}
+.imgout img{width:100%;border-radius:14px;border:1px solid var(--line-soft);display:block}
+.imgwrap{margin:10px 0 0;display:flex;flex-direction:column;gap:8px;max-width:340px}
+.imgwrap img{width:100%;border-radius:14px;border:1px solid var(--line-soft);display:block}
+.imgwrap figcaption{font-size:.74rem;color:var(--txt-3);line-height:1.6}
+.imgwrap .btn{align-self:flex-start;font-size:.78rem;padding:6px 12px}
+
+/* ===== بطاقة المراجع ===== */
+.review-card{margin-top:10px;padding:12px;border-radius:14px;border:1px solid var(--gold-dim,rgba(230,192,118,.35));background:rgba(230,192,118,.05)}
+.review-card strong{display:block;font-size:.78rem;color:var(--gold);margin-bottom:6px}
+.review-card div{font-size:.88rem;line-height:1.8;color:var(--txt)}
+
+/* ===== سجل الإصدارات ===== */
+.ver-box{display:flex;flex-direction:column;gap:10px;font-size:.78rem;color:var(--txt-2)}
+.ver-head{color:var(--gold);font-weight:600}
+.ver-row ul{margin:6px 0 0;padding-inline-start:16px;color:var(--txt-3);line-height:1.7}
+.ver-link{color:var(--gold);font-size:.76rem;text-decoration:none}

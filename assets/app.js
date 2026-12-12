@@ -6,8 +6,12 @@ import {
   upsertKey, removeKey, keysByScope, activeKey, describeActive, engineConfigFromKey, testKey, resolveEngine, modelsFor
 } from './keys.js?v=0412d';
 import { SHARED_PROXY_URL, SHARED_MODEL } from './config.js?v=0412d';
-import { buildCatalog, findEntry, defaultEntry, enginePlan } from './catalog.js?v=0412d';
-import { PROMPTS, PROMPT_CATEGORIES, searchPrompts } from './prompts.js?v=0412d';
+import { buildCatalog, findEntry, defaultEntry, enginePlan } from './catalog.js?v=0412e';
+import { PROMPTS, PROMPT_CATEGORIES, searchPrompts } from './prompts.js?v=0412e';
+import { buildImageUrl, imageError, fileNameFor, imageIntent, IMAGE_MODELS, IMAGE_SIZES, sizeOf } from './images.js?v=0412e';
+import { buildChain, nextCandidate, shouldRetry, failureLine } from './fallback.js?v=0412e';
+import { crewReviewPrompt, pickReviewer, crewSummary, crewHeadline } from './crew.js?v=0412e';
+import { VERSIONS, CURRENT_VERSION } from './changelog.js?v=0412e';
 
 /* ============ التخزين ============ */
 const KEY = 'aql.v1';
@@ -22,7 +26,9 @@ const DEFAULTS = {
     apiBase: '',
     apiKey: '',
     apiModel: '',
-    activeModelId: null
+    activeModelId: null,
+    temp: 0.7,
+    len: 'short'
   },
   keys: [],
   activeKeyId: null,
@@ -90,7 +96,7 @@ const el = {
   engineCardNote: $('#engineCardNote'), btnLoad: $('#btnLoadModel'), btnAlt: $('#btnEngineAlt'),
   progress: $('#engineProgress'), fill: $('#progressFill'), progressText: $('#progressText'),
   drawer: $('#drawer'), scrim: $('#scrim'),
-  dlgSettings: $('#dlgSettings'), dlgTools: $('#dlgTools'),
+  dlgSettings: $('#dlgSettings'), dlgTools: $('#dlgTools'), dlgImage: $('#dlgImage'),
   tplMsg: $('#tplMsg')
 };
 
@@ -298,9 +304,11 @@ async function askWith(entry, messages, maxTokens = 600) {
   return { text };
 }
 
-function renderCompare(question, results) {
+function renderCompare(question, results, review = null, summary = null) {
   const node = addMessageNode('bot', '', Date.now());
   const body = node.querySelector('.msg-body');
+  body.textContent = '';
+  if (summary) body.appendChild(noteEl(crewHeadline(summary)));
   const wrap = document.createElement('div');
   wrap.className = 'compare';
   for (const r of results) {
@@ -313,26 +321,44 @@ function renderCompare(question, results) {
     b.textContent = r.error ? 'تعذر: ' + r.error : (r.text || '(رد فاضي)');
     const m = document.createElement('div');
     m.className = 'cmp-meta';
-    m.textContent = r.error ? '' : (r.text || '').trim().split(/\s+/).length + ' كلمة';
+    m.textContent = r.error ? '' : (r.text || '').trim().split(/\s+/).filter(Boolean).length + ' كلمة';
     card.append(h, b, m);
     wrap.appendChild(card);
   }
-  body.textContent = '';
   body.appendChild(wrap);
+  if (review && (review.text || review.error)) {
+    const rv = document.createElement('div');
+    rv.className = 'review-card';
+    const rh = document.createElement('strong');
+    rh.textContent = 'المراجع: ' + (review.label || '');
+    const rb = document.createElement('div');
+    if (review.error) rb.textContent = 'المراجع مردّش: ' + review.error;
+    else rb.innerHTML = mdToHtml(review.text);
+    rv.append(rh, rb);
+    body.appendChild(rv);
+  }
   const head = document.createElement('div');
   head.className = 'msg-foot';
-  head.textContent = 'مقارنة على: ' + question.slice(0, 60);
+  head.textContent = 'على: ' + question.slice(0, 60);
   body.appendChild(head);
+  return node;
 }
 
 /* ============ بناء الرسائل ============ */
 function systemPrompt() {
+  const lenLine = state.settings.len === 'long'
+    ? 'فصّل لما الموضوع يستاهل، بخطوات مرتبة وأمثلة.'
+    : state.settings.len === 'normal'
+      ? 'جواب واضح متوسط الطول، من غير حشو.'
+      : 'الافتراضي جواب قصير (٢–٤ جمل). التفصيل بس لما يطلبه أو لما السؤال يستلزمه.';
   const mem = state.memory.slice(0, 40).map(m => '- ' + m.text).join('\n');
   const notes = state.notes.slice(0, 20).map(n => '- ' + n.name + ': ' + n.body).join('\n');
   const tools = skills.list.map(s => `- ${s.id}: ${s.desc} (مثال: ${s.example || 'بدون مدخل'})`).join('\n');
   return `انت «عقل»، مساعد ذكاء اصطناعي خاص بأيمن أبوزيد (ALAMBRATOR)، طالب في كلية تكنولوجيا الصناعة والطاقة بمدينة برج العرب، مهتم بالأمن السيبراني والبرمجة وصناعة الفيديوهات.
 
 طريقة كلامك: عربي مصري بسيط ومباشر، جمل قصيرة، من غير مبالغة ولا كلام فاضي. لو السؤال تقني اشرح بمثال عملي. لو مش متأكد قول مش متأكد. متخترعش معلومات ولا أرقام.
+طول الرد: ${lenLine}
+انت برنامج شغال في متصفح أيمن على جهازه. متقولش إنك مساعد تاني ولا إنك متوصل بأي جهة أو شخص، ومتوعدش بحاجة مش عندك.
 
 عندك مهارات بتنفّذ شغل حقيقي على جهاز المستخدم. لو محتاج واحدة منهم، اكتب سطر لوحده بالشكل ده بالظبط:
 [[tool:اسم_المهارة {"المدخل":"القيمة"}]]
@@ -386,7 +412,11 @@ function renderThread() {
   el.hero.style.display = msgs.length ? 'none' : '';
   for (const m of msgs) {
     const node = addMessageNode(m.role === 'user' ? 'user' : 'bot', m.content, m.ts, false);
-    if (m.tool) node.querySelector('.msg-body').appendChild(toolCardEl(m.tool));
+    const bodyEl = node.querySelector('.msg-body');
+    if (m.note) bodyEl.insertBefore(noteEl(m.note), bodyEl.firstChild);
+    if (m.tool) bodyEl.appendChild(toolCardEl(m.tool));
+    if (m.image) appendImageTo(node, m.image);
+    if (m.crew) bodyEl.appendChild(crewCards(m.crew));
   }
   scrollBottom();
 }
@@ -420,6 +450,92 @@ function toolCardEl(tool) {
   return div;
 }
 
+function noteEl(text) {
+  const d = document.createElement('div');
+  d.className = 'msg-foot';
+  d.textContent = text;
+  return d;
+}
+
+// لو الموديل المختار فشل: دور على أول موديل سحابي تاني في السلسلة.
+function pickAltEngine(tried = []) {
+  const chain = buildChain(state.settings.activeModelId, catalog, { localReady: false });
+  let cand = nextCandidate(chain, tried);
+  while (cand) {
+    const plan = enginePlan(cand, state, SHARED_PROXY_URL);
+    if (plan && plan.kind === 'remote') {
+      return {
+        id: cand.id,
+        from: cand.label,
+        engine: new RemoteEngine({ base: plan.base, key: plan.key, model: plan.model })
+      };
+    }
+    tried.push(cand.id);
+    cand = nextCandidate(chain, tried);
+  }
+  return null;
+}
+
+function appendImageTo(node, image) {
+  if (!image || !image.url) return;
+  const body = node.querySelector('.msg-body');
+  const fig = document.createElement('figure');
+  fig.className = 'imgwrap';
+  const img = document.createElement('img');
+  img.src = image.url;
+  img.alt = image.prompt || 'صورة';
+  img.loading = 'lazy';
+  const cap = document.createElement('figcaption');
+  cap.textContent = image.prompt || '';
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'btn btn-ghost';
+  btn.textContent = 'نزّل الصورة';
+  btn.addEventListener('click', () => downloadImage(image.url, image.name || 'aql-image.jpg', btn));
+  fig.append(img, cap, btn);
+  body.appendChild(fig);
+}
+
+async function downloadImage(url, name, btn) {
+  const label = btn ? btn.textContent : '';
+  try {
+    if (btn) { btn.disabled = true; btn.textContent = 'بينزل…'; }
+    const res = await fetch(url);
+    if (!res.ok) throw new Error('تحميل فشل ' + res.status);
+    const blob = await res.blob();
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = name;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+    if (btn) btn.textContent = 'اتنزلت';
+  } catch (e) {
+    if (btn) btn.textContent = 'مقدرتش أنزّلها — اضغط على الصورة بزر يمين';
+  } finally {
+    if (btn) setTimeout(() => { btn.disabled = false; btn.textContent = label || 'نزّل الصورة'; }, 2500);
+  }
+}
+
+function crewCards(crew) {
+  const wrap = document.createElement('div');
+  wrap.className = 'compare';
+  for (const side of [crew && crew.a, crew && crew.b]) {
+    if (!side) continue;
+    const card = document.createElement('div');
+    card.className = 'cmp-card';
+    const h = document.createElement('h5');
+    h.textContent = side.label || '';
+    const b = document.createElement('div');
+    b.className = 'cmp-body';
+    b.textContent = side.error ? 'تعذر: ' + side.error : (side.text || '(رد فاضي)');
+    card.append(h, b);
+    wrap.appendChild(card);
+  }
+  return wrap;
+}
+
 /* ============ إرسال الرسالة ============ */
 const TOOL_RE = /\[\[tool:\s*([a-z_]+)\s*(\{[\s\S]*?\})?\s*\]\]/gi;
 
@@ -442,6 +558,16 @@ function deterministic(message) {
 }
 
 async function sendMessage(text) {
+  const imgPrompt = imageIntent(text);
+  if (imgPrompt) {
+    const c = currentChat();
+    const ts = Date.now();
+    c.messages.push({ role: 'user', content: text, ts });
+    addMessageNode('user', text, ts);
+    save(); scrollBottom();
+    openImageDialog(imgPrompt);
+    return;
+  }
   const chat = currentChat();
   const msg = { role: 'user', content: text, ts: Date.now() };
   chat.messages.push(msg);
@@ -488,8 +614,11 @@ async function streamReply(chat) {
   stopRequested = false;
 
   const botMsg = { role: 'assistant', content: '', clean: '', ts: Date.now(), tool: null };
+  const tried = [];
+  let noteLine = '';
   try {
-    const eng = await getEngine();
+    let eng = await getEngine();
+    tried.push(state.settings.activeModelId);
 
     let messages = buildMessages(chat);
     let acc = '';
@@ -499,11 +628,23 @@ async function streamReply(chat) {
       body = node.querySelector('.msg-body');
       body.innerHTML = '<span class="typing"><i></i><i></i><i></i></span>';
       let turn = '';
-      for await (const delta of eng.stream(messages)) {
-        if (stopRequested) break;
-        turn += delta;
-        body.innerHTML = mdToHtml(acc + turn);
-        scrollBottom();
+      for (;;) {
+        try {
+          for await (const delta of eng.stream(messages, { temperature: state.settings.temp })) {
+            if (stopRequested) break;
+            turn += delta;
+            body.innerHTML = mdToHtml(acc + turn);
+            scrollBottom();
+          }
+          break;
+        } catch (e) {
+          if (turn || stopRequested || !shouldRetry(e)) throw e;
+          const alt = pickAltEngine(tried);
+          if (!alt) throw e;
+          tried.push(alt.id);
+          noteLine = failureLine(alt.from, e);
+          eng = alt.engine;
+        }
       }
       acc += turn;
       const calls = [...acc.matchAll(TOOL_RE)];
@@ -531,9 +672,11 @@ async function streamReply(chat) {
 
     botMsg.content = acc.replace(TOOL_RE, '').trim();
     botMsg.clean = botMsg.content;
+    if (noteLine) botMsg.note = noteLine;
     if (!botMsg.content) botMsg.content = 'معلش، محصلش رد. جرّب تاني أو ابعت السؤال بشكل أبسط.';
     if (node) {
       body.innerHTML = mdToHtml(botMsg.content);
+      if (botMsg.note) body.insertBefore(noteEl(botMsg.note), body.firstChild);
       if (botMsg.tool) body.appendChild(toolCardEl(botMsg.tool));
     }
     chat.messages.push(botMsg);
@@ -726,6 +869,38 @@ function renderTools() {
 }
 
 /* ============ الإعدادات ============ */
+function renderVersions() {
+  const box = $('#verList');
+  if (!box) return;
+  box.innerHTML = '';
+  const head = document.createElement('div');
+  head.className = 'ver-head';
+  head.textContent = 'الإصدار الحالي: ' + CURRENT_VERSION;
+  box.appendChild(head);
+  for (const v of VERSIONS.slice(0, 3)) {
+    const row = document.createElement('div');
+    row.className = 'ver-row';
+    const t = document.createElement('strong');
+    t.textContent = 'v' + v.v + ' — ' + v.title;
+    row.appendChild(t);
+    const ul = document.createElement('ul');
+    for (const it of v.items) {
+      const li = document.createElement('li');
+      li.textContent = it;
+      ul.appendChild(li);
+    }
+    row.appendChild(ul);
+    box.appendChild(row);
+  }
+  const link = document.createElement('a');
+  link.href = 'https://github.com/Alambrator100k/Aql/blob/main/ROADMAP.md';
+  link.target = '_blank';
+  link.rel = 'noopener';
+  link.textContent = 'خطة التطوير كاملة على جيت هاب';
+  link.className = 'ver-link';
+  box.appendChild(link);
+}
+
 function fillSettings() {
   const s = state.settings;
   const setModel = $('#setModel');
@@ -742,6 +917,9 @@ function fillSettings() {
   $('#setTheme').value = s.theme;
   $('#setFont').value = s.font;
   $('#setVoiceOut').checked = !!s.voiceOut;
+  if ($('#setLen')) $('#setLen').value = s.len || 'short';
+  if ($('#setTemp')) $('#setTemp').value = s.temp ?? 0.7;
+  renderVersions();
   toggleRemoteFields();
   renderKeyManager();
 }
@@ -767,6 +945,8 @@ function bindSettings() {
   $('#setTheme').addEventListener('change', ev => { s.theme = ev.target.value; save(); applyTheme(); });
   $('#setFont').addEventListener('input', ev => { s.font = Number(ev.target.value); save(); applyFont(); });
   $('#setVoiceOut').addEventListener('change', ev => { s.voiceOut = ev.target.checked; save(); });
+  if ($('#setLen')) $('#setLen').addEventListener('change', ev => { s.len = ev.target.value; save(); });
+  if ($('#setTemp')) $('#setTemp').addEventListener('input', ev => { s.temp = Number(ev.target.value); save(); });
   document.querySelectorAll('[data-add-key]').forEach(btn => {
     btn.addEventListener('click', () => openKeyForm(null, btn.dataset.addKey));
   });
@@ -1028,12 +1208,13 @@ $('#modelPick').addEventListener('change', async ev => {
 function openCompare() {
   const a = $('#cmpA');
   const b = $('#cmpB');
+  const rev = $('#cmpRev');
   const usable = catalog.filter(e => e.source !== 'local' || (engine && engine.kind === 'local' && engine.ready));
   if (usable.length < 2) {
     const out = $('#cmpOut');
     out.hidden = false;
     out.className = 'bad';
-    out.textContent = 'المقارنة محتاجة موديلين متاحين. لو المحرك المحلي مش محمّل، ضيف مفتاحك أو استخدم المفاتيح الجاهزة لما تتوصل.';
+    out.textContent = 'المقارنة محتاجة موديلين متاحين. لو المحرك المحلي مش محمّل، ضيف مفتاحك أو استخدم المفاتيح الجاهزة.';
     el.dlgCompare.showModal();
     return;
   }
@@ -1048,6 +1229,17 @@ function openCompare() {
   }
   a.value = usable[0].id;
   b.value = usable[1].id;
+  if (rev) {
+    rev.innerHTML = '';
+    for (const e of usable) {
+      const o = document.createElement('option');
+      o.value = e.id;
+      o.textContent = e.label;
+      rev.appendChild(o);
+    }
+    const pick = pickReviewer(usable.map(e => ({ id: e.id, source: e.source })), a.value, b.value);
+    rev.value = (pick && pick.id) || a.value;
+  }
   $('#cmpOut').hidden = true;
   el.dlgCompare.showModal();
 }
@@ -1066,24 +1258,146 @@ $('#btnRunCompare').addEventListener('click', async () => {
   const ea = findEntry(catalog, $('#cmpA').value);
   const eb = findEntry(catalog, $('#cmpB').value);
   if (!ea || !eb) return;
+  const revBox = $('#cmpReview');
+  const withReview = !!(revBox && revBox.checked);
+  const er = withReview ? (findEntry(catalog, ($('#cmpRev') || {}).value) || ea) : null;
+
   out.hidden = false;
   out.className = '';
-  out.textContent = 'بشتغل على الاتنين…';
+  out.textContent = withReview ? 'بسأل الاتنين، وبعدهم المراجع…' : 'بشتغل على الاتنين…';
   const chat = currentChat();
   const messages = buildMessages(chat);
-  const [ra, rb] = await Promise.all([
-    askWith(ea, messages),
-    askWith(eb, messages)
-  ]);
-  el.dlgCompare.close();
-  renderCompare(question, [
+  const [ra, rb] = await Promise.all([askWith(ea, messages), askWith(eb, messages)]);
+  const results = [
     { label: ea.label, text: ra.text, error: ra.error },
     { label: eb.label, text: rb.text, error: rb.error }
-  ]);
-  const userMsg = { role: 'user', content: question, ts: Date.now() };
-  chat.messages.push(userMsg);
-  chat.messages.push({ role: 'assistant', content: 'مقارنة بين ' + ea.label + ' و' + eb.label, ts: Date.now() });
+  ];
+
+  let review = null;
+  if (er) {
+    out.textContent = 'المراجع بيراجع…';
+    const rmsg = [
+      { role: 'system', content: systemPrompt() },
+      { role: 'user', content: crewReviewPrompt(question, results[0], results[1]) }
+    ];
+    const rr = await askWith(er, rmsg, 700);
+    review = { label: er.label, text: rr.text, error: rr.error };
+  }
+
+  const summary = crewSummary(results[0], results[1], review || {});
+  el.dlgCompare.close();
+  renderCompare(question, results, review, withReview ? summary : null);
+  chat.messages.push({ role: 'user', content: question, ts: Date.now() });
+  chat.messages.push({
+    role: 'assistant',
+    content: (review && review.text) ? review.text : crewHeadline(summary),
+    note: withReview ? crewHeadline(summary) : '',
+    ts: Date.now(),
+    crew: { a: results[0], b: results[1], review }
+  });
   save(); renderChats(); scrollBottom();
+});
+
+/* ============ توليد الصور ============ */
+let lastImage = null;
+
+function openImageDialog(prompt = '') {
+  const dlg = el.dlgImage;
+  if (!dlg) return;
+  $('#imgPrompt').value = prompt || '';
+  $('#imgStatus').textContent = '';
+  $('#imgStatus').className = 'hint';
+  $('#imgOut').hidden = true;
+  const sel = $('#imgModel');
+  if (sel && !sel.options.length) {
+    for (const m of IMAGE_MODELS) {
+      const o = document.createElement('option');
+      o.value = m.id;
+      o.textContent = m.label;
+      sel.appendChild(o);
+    }
+  }
+  const sizes = $('#imgSizes');
+  if (sizes && !sizes.children.length) {
+    for (const sz of IMAGE_SIZES) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'chipbtn' + (sz.id === 'square' ? ' is-on' : '');
+      b.dataset.size = sz.id;
+      b.textContent = sz.label;
+      b.addEventListener('click', () => {
+        sizes.querySelectorAll('.chipbtn').forEach(x => x.classList.toggle('is-on', x === b));
+      });
+      sizes.appendChild(b);
+    }
+  }
+  dlg.showModal();
+}
+
+async function generateImage() {
+  const prompt = ($('#imgPrompt').value || '').trim();
+  const model = ($('#imgModel') || {}).value || 'flux';
+  const on = $('#imgSizes .chipbtn.is-on');
+  const size = sizeOf(on ? on.dataset.size : 'square');
+  const seed = Math.floor(Math.random() * 999983);
+  const status = $('#imgStatus');
+  const out = $('#imgOut');
+  const img = $('#imgResult');
+  const btn = $('#btnImgGo');
+
+  let url;
+  try {
+    url = buildImageUrl({ prompt, model, width: size.w, height: size.h, seed });
+  } catch (e) {
+    status.className = 'hint bad';
+    status.textContent = e.message;
+    return;
+  }
+
+  status.className = 'hint';
+  status.textContent = 'بشتغل على الصورة… ممكن تاخد لحد ٣٠ ثانية.';
+  out.hidden = true;
+  if (btn) btn.disabled = true;
+  try {
+    const res = await fetch(url);
+    if (!res.ok) {
+      const t = await res.text().catch(() => '');
+      const info = imageError(res.status, t);
+      status.className = 'hint bad';
+      status.textContent = info.message;
+      return;
+    }
+    const blob = await res.blob();
+    if (!String(blob.type).startsWith('image/') || blob.size < 1500) {
+      status.className = 'hint bad';
+      status.textContent = 'الخدمة رجّعت حاجة مش صورة. جرّب تاني.';
+      return;
+    }
+    const name = fileNameFor(prompt, seed);
+    img.src = URL.createObjectURL(blob);
+    img.alt = prompt;
+    out.hidden = false;
+    lastImage = { url, name };
+    status.textContent = 'جاهزة · ' + Math.round(blob.size / 1024) + ' كيلوبايت · تقدر تنزّلها تحت.';
+    const chat = currentChat();
+    chat.messages.push({ role: 'assistant', content: 'صورة: ' + prompt, ts: Date.now(), image: { url, prompt, name } });
+    save(); renderChats();
+    const node = addMessageNode('bot', 'صورة: ' + prompt, Date.now());
+    appendImageTo(node, { url, prompt, name });
+    scrollBottom();
+  } catch (e) {
+    status.className = 'hint bad';
+    status.textContent = 'الطلب فشل — يمكن الشبكة قطعت. جرّب تاني.';
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+if ($('#btnImage')) $('#btnImage').addEventListener('click', () => openImageDialog(''));
+if ($('#btnImgClose')) $('#btnImgClose').addEventListener('click', () => el.dlgImage.close());
+if ($('#btnImgGo')) $('#btnImgGo').addEventListener('click', generateImage);
+if ($('#btnImgDownload')) $('#btnImgDownload').addEventListener('click', () => {
+  if (lastImage) downloadImage(lastImage.url, lastImage.name, $('#btnImgDownload'));
 });
 
 el.mic.addEventListener('click', startMic);
