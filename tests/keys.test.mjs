@@ -140,3 +140,12 @@ test('ترتيب الأولوية: مفتاح المستخدم قبل البرو
   assert.equal(resolveEngine({ keys: [], settings: { engine: 'remote' } }, 'https://shared.example/v1').source, 'shared');
   assert.equal(resolveEngine({ keys: [], settings: { engine: 'remote' } }, '').source, 'none');
 });
+
+test('اقتراحات الموديلات لكل مزود', async () => {
+  const { modelsFor } = await import('../assets/keys.js');
+  for (const id of ['groq', 'gemini', 'openrouter', 'cohere', 'proxy']) {
+    assert.ok(modelsFor(id).length > 0, 'مفيش موديلات لـ' + id);
+  }
+  assert.ok(modelsFor('groq').includes('openai/gpt-oss-20b'));
+  assert.deepEqual(modelsFor('custom'), []);
+});
