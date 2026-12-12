@@ -1,35 +1,35 @@
-import { MODELS, LocalEngine, RemoteEngine } from './engines.js?v=0413x';
-import { createSkills } from './skills.js?v=0413x';
-import { detectSkill, fallbackReply, scanUrl } from './router.js?v=0413x';
+import { MODELS, LocalEngine, RemoteEngine } from './engines.js?v=0413y';
+import { createSkills } from './skills.js?v=0413y';
+import { detectSkill, fallbackReply, scanUrl } from './router.js?v=0413y';
 import {
   KEY_PROVIDERS, provider as keyProvider, maskKey, validateEntry, makeEntry,
   upsertKey, removeKey, keysByScope, activeKey, describeActive, engineConfigFromKey, testKey, resolveEngine, modelsFor
-} from './keys.js?v=0413x';
-import { SHARED_PROXY_URL, SHARED_MODEL, SITES, SCAN_SERVICES } from './config.js?v=0413x';
-import { buildCatalog, findEntry, defaultEntry, enginePlan, canAnswer } from './catalog.js?v=0413x';
-import { PROMPTS, PROMPT_CATEGORIES, searchPrompts } from './prompts.js?v=0413x';
-import { imageRequestBody, imageError, fileNameFor, imageIntent, IMAGE_MODELS, IMAGE_SIZES, sizeOf } from './images.js?v=0413x';
-import { proofFor } from './proof.js?v=0413x';
+} from './keys.js?v=0413y';
+import { SHARED_PROXY_URL, SHARED_MODEL, SITES, SCAN_SERVICES } from './config.js?v=0413y';
+import { buildCatalog, findEntry, defaultEntry, enginePlan, canAnswer } from './catalog.js?v=0413y';
+import { PROMPTS, PROMPT_CATEGORIES, searchPrompts } from './prompts.js?v=0413y';
+import { imageRequestBody, imageError, fileNameFor, imageIntent, IMAGE_MODELS, IMAGE_SIZES, sizeOf } from './images.js?v=0413y';
+import { proofFor } from './proof.js?v=0413y';
 // المكتبة اختيارية في التحميل: لو الملف مش منشور، الصفحة كلها تفضل شغالة.
-const libMod = await import('./library.js?v=0413x').catch(() => null);
+const libMod = await import('./library.js?v=0413y').catch(() => null);
 const loadLibrary = libMod ? libMod.loadLibrary : async () => ({ skills: [], animations: [], prompts: [], ok: false, errors: ['library-unavailable'] });
 const buildIndex = libMod ? libMod.buildIndex : () => [];
 const libSearch = libMod ? libMod.search : () => [];
 const kindLabel = libMod ? libMod.kindLabel : () => '';
 const codeItem = libMod ? libMod.codeItem : () => null;
 const itemLink = libMod ? libMod.itemLink : () => '';
-import { buildChain, nextCandidate, shouldRetry, failureLine } from './fallback.js?v=0413x';
-import { crewReviewPrompt, pickReviewer, crewSummary, crewHeadline } from './crew.js?v=0413x';
+import { buildChain, nextCandidate, shouldRetry, failureLine } from './fallback.js?v=0413y';
+import { crewReviewPrompt, pickReviewer, crewSummary, crewHeadline } from './crew.js?v=0413y';
 // ملف الفريق بيتحمّل بشكل اختياري: لو مش منشور، الصفحة كلها تفضل شغالة عادي.
-const teamMod = await import('./team.js?v=0413x').catch(() => null);
+const teamMod = await import('./team.js?v=0413y').catch(() => null);
 const TEAM_STEPS = teamMod ? teamMod.TEAM_STEPS : [];
 const unlockTeamApi = teamMod ? teamMod.unlockTeam : async () => ({ ok: false });
 const pickThree = teamMod ? teamMod.pickThree : () => [];
 const draftMessages = teamMod ? teamMod.draftMessages : () => [];
 const critiqueMessages = teamMod ? teamMod.critiqueMessages : () => [];
 const reviewMessages = teamMod ? teamMod.reviewMessages : () => [];
-import { isConfigured, applyProvider } from './remote.js?v=0413x';
-import { VERSIONS, CURRENT_VERSION } from './changelog.js?v=0413x';
+import { isConfigured, applyProvider } from './remote.js?v=0413y';
+import { VERSIONS, CURRENT_VERSION } from './changelog.js?v=0413y';
 
 /* ============ التخزين ============ */
 const KEY = 'aql.v1';
@@ -321,6 +321,23 @@ async function askWith(entry, messages, maxTokens = 600) {
   try { for await (const d of eng.stream(messages, { maxTokens })) text += d; }
   catch (e) { return { error: e && e.message ? e.message : String(e) }; }
   return { text };
+}
+
+async function askWithFallback(messages, maxTokens = 500) {
+  const first = findEntry(catalog, state.settings.activeModelId) || defaultEntry(catalog, SHARED_MODEL);
+  let r = await askWith(first, messages, maxTokens);
+  if (!r.error) return r;
+  const tried = [first.id];
+  for (let i = 0; i < 2; i++) {
+    const alt = pickAltEngine(tried);
+    if (!alt) break;
+    tried.push(alt.id);
+    const e2 = findEntry(catalog, alt.id);
+    if (!e2) continue;
+    r = await askWith(e2, messages, maxTokens);
+    if (!r.error) return r;
+  }
+  return r;
 }
 
 function renderCompare(question, results, review = null, summary = null) {
@@ -787,8 +804,7 @@ async function sendMessage(text) {
       scrollBottom();
       // شرح الموديل بالأسباب الحقيقية اللي رجعت من المحرك
       const reasonsText = (d.reasons || []).map(x => '- ' + x.detail).join('\n') || '- مفيش أسباب';
-      const entry = findEntry(catalog, state.settings.activeModelId) || defaultEntry(catalog, SHARED_MODEL);
-      const ask = await askWith(entry, [
+      const ask = await askWithFallback([
         { role: 'system', content: 'انت بتشرح نتيجة فحص لينك لمستخدم عادي بالمصري. ابدأ بالحكم في سطر، وبعدين أسباب الخطر اللي اتبعتتلك بالظبط، وبعدين نصيحة عملية قصيرة. ممنوع تخترع سبب مش في القايمة، وممنوع تقول إن اللينك آمن لو الحكم مش كده.' },
         { role: 'user', content: 'اللينك: ' + target + '\nالحكم من المحرك: ' + label + '\nالأسباب:\n' + reasonsText }
       ], 500);
