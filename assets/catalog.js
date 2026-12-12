@@ -85,3 +85,11 @@ export function comparePairs(catalog = [], ids = []) {
   const picked = ids.map(id => findEntry(catalog, id)).filter(Boolean);
   return picked.slice(0, 3);
 }
+
+// هل نقدر نجاوب بالموديل المختار دلوقتي؟ الموديلات السحابية مش محتاجة تحميل مسبق،
+// عشان كده اختيار موديل بروكسي أو مفتاحك يبقى جاهز من غير ما نطلب «حمّل المحرك».
+export function canAnswer(entry, engineReady = false) {
+  if (!entry) return !!engineReady;
+  if (entry.source === 'local') return !!engineReady;
+  return true;
+}
