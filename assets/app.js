@@ -1,12 +1,12 @@
-import { MODELS, LocalEngine, RemoteEngine } from './engines.js';
-import { createSkills } from './skills.js';
-import { detectSkill, fallbackReply } from './router.js';
+import { MODELS, LocalEngine, RemoteEngine } from './engines.js?v=0412b';
+import { createSkills } from './skills.js?v=0412b';
+import { detectSkill, fallbackReply } from './router.js?v=0412b';
 import {
   KEY_PROVIDERS, provider as keyProvider, maskKey, validateEntry, makeEntry,
   upsertKey, removeKey, keysByScope, activeKey, describeActive, engineConfigFromKey, testKey, resolveEngine
-} from './keys.js';
-import { SHARED_PROXY_URL, SHARED_MODEL } from './config.js';
-import { PROMPTS, PROMPT_CATEGORIES, searchPrompts } from './prompts.js';
+} from './keys.js?v=0412b';
+import { SHARED_PROXY_URL, SHARED_MODEL } from './config.js?v=0412b';
+import { PROMPTS, PROMPT_CATEGORIES, searchPrompts } from './prompts.js?v=0412b';
 
 /* ============ التخزين ============ */
 const KEY = 'aql.v1';
