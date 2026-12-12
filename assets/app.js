@@ -1,5 +1,6 @@
 import { MODELS, LocalEngine, RemoteEngine } from './engines.js';
 import { createSkills } from './skills.js';
+import { detectSkill } from './router.js';
 import { PROMPTS, PROMPT_CATEGORIES, searchPrompts } from './prompts.js';
 
 /* ============ التخزين ============ */
@@ -106,7 +107,7 @@ function mdToHtml(src) {
   let text = escapeHtml(src || '');
   text = text.replace(/```[a-zA-Z0-9]*\n?([\s\S]*?)```/g, (m, code) => {
     blocks.push('<pre><code>' + code.replace(/\n$/, '') + '</code></pre>');
-    return '\u0000B' + (blocks.length - 1) + '\u0000';
+    return '\^@B' + (blocks.length - 1) + '\^@';
   });
   text = text.replace(/`([^`\n]+)`/g, '<code>$1</code>');
   text = text.replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>');
@@ -132,7 +133,7 @@ function mdToHtml(src) {
     else { if (mode) { flush(); mode = null; } buf.push(line); }
   }
   flush();
-  out = out.replace(/\u0000B(\d+)\u0000/g, (m, i) => blocks[Number(i)]);
+  out = out.replace(/\^@B(\d+)\^@/g, (m, i) => blocks[Number(i)]);
   return out;
 }
 
@@ -308,24 +309,11 @@ function parseToolArgs(raw) {
 }
 
 function deterministic(message) {
-  const t = message.trim();
-  // حفظ في الذاكرة
-  const mem = t.match(/^(?:افتكر|اتذكر|تذكر|خد بالك)\s+(?:إن|ان|أن)?\s*([\s\S]+)$/);
-  if (mem && mem[1].length > 2) {
-    const res = skills.run('remember', mem[1].trim());
-    return { reply: res.text + ' هفضل فاكرها معاك.', tool: { id: 'remember', text: res.text } };
-  }
-  // الوقت
-  if (/^(الوقت|الساعة|التاريخ|النهاردة|اليوم)\b/.test(t) && t.length < 24) {
-    const res = skills.run('time', '');
-    return { reply: res.text, tool: { id: 'time', text: res.text } };
-  }
-  // عملية حسابية صافية
-  if (/^[\d\s+\-*/^%().٠-٩×÷,]+$/.test(t) && /[\d٠-٩]/.test(t) && /[+\-*/^×÷]/.test(t)) {
-    const res = skills.run('calc', t);
-    if (res.ok) return { reply: res.text, tool: { id: 'calc', text: res.text } };
-  }
-  return null;
+  const hit = detectSkill(message);
+  if (!hit) return null;
+  const res = skills.run(hit.id, hit.arg);
+  if (!res || !res.ok) return null;
+  return { reply: res.text, tool: null };
 }
 
 async function sendMessage(text) {
@@ -341,6 +329,24 @@ async function sendMessage(text) {
   scrollBottom();
 
   const quick = deterministic(text);
+  if (!quick && state.settings.engine === 'local' && !(engine && engine.kind === 'local' && engine.ready)) {
+    const hint = [
+      'المحرك المحلي لسه مش محمّل، فمش هقدر أرد على الكلام العادي دلوقتي. اضغط «حمّل المحرك» فوق (تحميل مرة واحدة) وبعدها هرد على أي حاجة.',
+      '',
+      'وفي الوقت ده المهارات شغالة فورًا من غير موديل، جرّب واحدة من دول:',
+      '- `1250*8+300`',
+      '- `2026-12-12 to 2027-01-15`',
+      '- `12 km to mile`',
+      '- `#e6c076`',
+      '- `https://example.com/login?u=a@b`',
+      '- `كلمة سر 20`'
+    ].join('\n');
+    const bot = { role: 'assistant', content: hint, ts: Date.now() };
+    chat.messages.push(bot);
+    addMessageNode('bot', hint, bot.ts);
+    save(); renderChats(); scrollBottom();
+    return;
+  }
   if (quick) {
     const bot = { role: 'assistant', content: quick.reply, ts: Date.now(), tool: null };
     chat.messages.push(bot);

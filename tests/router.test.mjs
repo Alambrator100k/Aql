@@ -1,0 +1,88 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { detectSkill } from '../assets/router.js';
+
+const id = t => { const r = detectSkill(t); return r ? r.id : null; };
+
+test('الحساب الصافي بيتوجّه للحاسبة', () => {
+  assert.equal(id('1250*8+300'), 'calc');
+  assert.equal(id('2+2'), 'calc');
+  assert.equal(id('١٢*٣'), 'calc');
+  assert.equal(detectSkill('1250*8+300').arg, '1250*8+300');
+});
+
+test('التاريخ ميتحسبش طرح', () => {
+  assert.equal(id('2026-12-12'), 'dates');
+  assert.equal(id('2026-12-12 to 2027-01-15'), 'dates');
+  assert.equal(id('2026-12-12 +45'), 'dates');
+  assert.equal(id('5-3'), 'calc');
+});
+
+test('الوقت بيتعرف عليه', () => {
+  assert.equal(id('الساعة كام'), 'time');
+  assert.equal(id('الوقت'), 'time');
+  assert.equal(id('التاريخ النهاردة'), 'time');
+});
+
+test('تحويل الوحدات', () => {
+  assert.equal(id('12 km to mile'), 'units');
+  assert.equal(id('30 c to f'), 'units');
+  assert.equal(id('5 kg في lb'), 'units');
+});
+
+test('اللينك بيتحلل', () => {
+  assert.equal(id('https://github.com/Alambrator100k/Aql'), 'url');
+  assert.equal(id('www.example.com/login'), 'url');
+  assert.equal(id('example.com/a?b=1'), 'url');
+});
+
+test('اللون', () => {
+  assert.equal(id('#e6c076'), 'color');
+  assert.equal(id('230,192,118'), 'color');
+});
+
+test('JSON', () => {
+  assert.equal(id('{"a":1}'), 'json');
+  assert.equal(id('[1,2,3]'), 'json');
+});
+
+test('كلمة السر', () => {
+  assert.equal(id('كلمة سر'), 'password');
+  assert.equal(id('كلمة سر 24'), 'password');
+  assert.equal(detectSkill('كلمة سر 24').arg, '24');
+  assert.equal(detectSkill('كلمة سر').arg, '18');
+});
+
+test('الذاكرة', () => {
+  assert.equal(id('افتكر إن بحب القهوة السادة'), 'remember');
+  assert.equal(detectSkill('افتكر إن بحب القهوة').arg, 'بحب القهوة');
+});
+
+test('إحصاء نص', () => {
+  assert.equal(id('عد الكلمات: كلمة كلمة كلمة'), 'text');
+});
+
+test('الكلام العادي بيرجع null عشان الموديل يرد', () => {
+  assert.equal(detectSkill('اشرحلي يعني إيه ذكاء اصطناعي'), null);
+  assert.equal(detectSkill('اكتبلي خطة مراجعة'), null);
+  assert.equal(detectSkill(''), null);
+  assert.equal(detectSkill('   '), null);
+  assert.equal(detectSkill('؟؟؟'), null);
+});
+
+test('كل نتيجة من الراوتر ليها مهارة موجودة فعلًا', async () => {
+  const { createSkills } = await import('../assets/skills.js');
+  const sk = createSkills({
+    getMemory: () => [], addMemory: t => ({ text: t }),
+    getNotes: () => [], addNote: (n, b) => ({ name: n, body: b }),
+    searchPrompts: () => []
+  });
+  const samples = ['2+2', '2026-12-12 to 2027-01-15', 'الساعة كام', '12 km to mile',
+    'https://a.b/c', '#e6c076', '{"a":1}', 'كلمة سر 20', 'افتكر إن بحب القهوة',
+    'عد الكلمات: أ ب ج'];
+  for (const s of samples) {
+    const hit = detectSkill(s);
+    assert.ok(hit, 'الراوتر مرجّعش حاجة لـ: ' + s);
+    assert.ok(sk.has(hit.id), 'مهارة مش موجودة: ' + hit.id);
+  }
+});
