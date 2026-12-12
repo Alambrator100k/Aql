@@ -679,8 +679,7 @@ function bindSettings() {
     $('#kfNote').textContent = p.note || '';
     $('#kfKey').placeholder = p.needsKey ? 'الصق المفتاح هنا' : 'مش مطلوب للبروكسي';
   });
-  kf.addEventListener('submit', ev => {
-    ev.preventDefault();
+  $('#kfSave').addEventListener('click', () => {
     const input = {
       id: $('#kfId').value || undefined,
       label: $('#kfLabel').value,
