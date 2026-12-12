@@ -396,3 +396,15 @@ legend{font-size:.74rem;color:var(--gold-2);letter-spacing:.06em;margin-bottom:2
 .tiny-btn{height:30px;padding:0 10px;font-size:.74rem;border-radius:9px}
 .tiny-btn.danger{color:var(--danger);border-color:rgba(229,115,115,.35)}
 .keyform{display:flex;flex-direction:column;gap:10px;border:1px dashed var(--line);border-radius:12px;padding:12px;background:rgba(255,255,255,.02)}
+
+/* ---------- اختيار الموديل والمقارنة ---------- */
+.modelpick{display:inline-flex;align-items:center;gap:4px;border:1px solid var(--line-soft);border-radius:999px;padding:2px 8px;font-size:.7rem;color:var(--txt-2);max-width:52vw}
+.modelpick svg{width:13px;height:13px;color:var(--gold)}
+.modelpick select{border:0;background:none;color:var(--txt-2);font:inherit;font-size:.7rem;max-width:44vw;outline:none}
+.compare-btn{border-color:var(--line);cursor:pointer}
+.compare{display:grid;gap:10px;margin-top:10px}
+@media (min-width:560px){.compare{grid-template-columns:1fr 1fr}}
+.cmp-card{border:1px solid var(--line-soft);border-radius:12px;padding:10px;background:var(--ink-2)}
+.cmp-card h5{margin:0 0 6px;font-size:.74rem;color:var(--gold-2);direction:ltr;text-align:right}
+.cmp-card .cmp-body{font-size:.88rem;line-height:1.8;white-space:pre-wrap}
+.cmp-card .cmp-meta{font-size:.68rem;color:var(--txt-3);margin-top:6px}

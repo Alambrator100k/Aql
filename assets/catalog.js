@@ -1,0 +1,71 @@
+// كتالوج الموديلات — بيجمع كل اللي متاح للمستخدم في قايمة واحدة:
+// موديلات محلية على الجهاز + موديلات المفاتيح الجاهزة (بروكسي) + موديلات مفاتيحه هو.
+// دالة نقية عشان تتختبر من غير DOM.
+
+export function buildCatalog({ localSupported = false, localModels = [], proxyModels = [], ownEntries = [] } = {}) {
+  const out = [];
+  if (localSupported) {
+    for (const m of localModels) {
+      out.push({
+        id: 'local:' + m.id,
+        source: 'local',
+        model: m.id,
+        label: m.label || m.id,
+        sub: 'على جهازك · ' + (m.size || ''),
+        tag: m.tag || 'محلي'
+      });
+    }
+  }
+  for (const m of proxyModels) {
+    out.push({
+      id: 'proxy:' + m,
+      source: 'proxy',
+      model: m,
+      label: m,
+      sub: 'جاهز من غير مفتاح',
+      tag: 'جاهز'
+    });
+  }
+  for (const k of ownEntries.filter(x => x.scope !== 'shared')) {
+    out.push({
+      id: 'own:' + k.id,
+      source: 'own',
+      model: k.model,
+      keyId: k.id,
+      label: k.model,
+      sub: 'مفتاحك · ' + k.label,
+      tag: 'مفتاحك'
+    });
+  }
+  return out;
+}
+
+export function findEntry(catalog = [], id) {
+  return catalog.find(e => e.id === id) || null;
+}
+
+export function defaultEntry(catalog = []) {
+  return catalog.find(e => e.source === 'own') || catalog.find(e => e.source === 'proxy') || catalog[0] || null;
+}
+
+// تحويل مدخل من الكتالوج لإعداد محرك فعلي.
+export function enginePlan(entry, state = {}, sharedProxyUrl = '') {
+  if (!entry) return null;
+  if (entry.source === 'local') {
+    return { kind: 'local', model: entry.model };
+  }
+  if (entry.source === 'own') {
+    const k = (state.keys || []).find(x => x.id === entry.keyId);
+    if (!k) return null;
+    return { kind: 'remote', base: k.base, key: k.key, model: k.model, label: k.label };
+  }
+  const proxy = (state.keys || []).find(x => x.provider === 'proxy' && x.base);
+  const base = proxy ? proxy.base : sharedProxyUrl;
+  if (!base) return null;
+  return { kind: 'remote', base, key: '', model: entry.model, label: 'جاهز' };
+}
+
+export function comparePairs(catalog = [], ids = []) {
+  const picked = ids.map(id => findEntry(catalog, id)).filter(Boolean);
+  return picked.slice(0, 3);
+}

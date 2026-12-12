@@ -1,12 +1,13 @@
-import { MODELS, LocalEngine, RemoteEngine } from './engines.js?v=0412c';
-import { createSkills } from './skills.js?v=0412c';
-import { detectSkill, fallbackReply } from './router.js?v=0412c';
+import { MODELS, LocalEngine, RemoteEngine } from './engines.js?v=0412d';
+import { createSkills } from './skills.js?v=0412d';
+import { detectSkill, fallbackReply } from './router.js?v=0412d';
 import {
   KEY_PROVIDERS, provider as keyProvider, maskKey, validateEntry, makeEntry,
   upsertKey, removeKey, keysByScope, activeKey, describeActive, engineConfigFromKey, testKey, resolveEngine, modelsFor
-} from './keys.js?v=0412c';
-import { SHARED_PROXY_URL, SHARED_MODEL } from './config.js?v=0412c';
-import { PROMPTS, PROMPT_CATEGORIES, searchPrompts } from './prompts.js?v=0412c';
+} from './keys.js?v=0412d';
+import { SHARED_PROXY_URL, SHARED_MODEL } from './config.js?v=0412d';
+import { buildCatalog, findEntry, defaultEntry, enginePlan } from './catalog.js?v=0412d';
+import { PROMPTS, PROMPT_CATEGORIES, searchPrompts } from './prompts.js?v=0412d';
 
 /* ============ التخزين ============ */
 const KEY = 'aql.v1';
@@ -20,7 +21,8 @@ const DEFAULTS = {
     voiceOut: false,
     apiBase: '',
     apiKey: '',
-    apiModel: ''
+    apiModel: '',
+    activeModelId: null
   },
   keys: [],
   activeKeyId: null,
@@ -151,6 +153,8 @@ let engine = null;
 let engineBusy = false;
 let stopRequested = false;
 let localSupport = { ok: true };
+let proxyModels = [];
+let catalog = [];
 
 function setChip(text, live) {
   el.chipText.textContent = text;
@@ -214,8 +218,111 @@ function ensureRemoteEngine() {
 }
 
 async function getEngine() {
+  const entry = findEntry(catalog, state.settings.activeModelId);
+  if (entry) {
+    const plan = enginePlan(entry, state, SHARED_PROXY_URL);
+    if (plan && plan.kind === 'remote') {
+      engine = new RemoteEngine({ base: plan.base, key: plan.key, model: plan.model });
+      setChip(entry.label, true);
+      el.pill.textContent = 'الموديل: ' + entry.label;
+      return engine;
+    }
+    if (plan && plan.kind === 'local') {
+      state.settings.model = plan.model;
+      save();
+      return ensureLocalEngine();
+    }
+  }
   if (state.settings.engine === 'remote') return ensureRemoteEngine();
   return ensureLocalEngine();
+}
+
+async function loadProxyModels() {
+  const pick = resolveEngine(state, SHARED_PROXY_URL);
+  const base = (pick.config && pick.config.apiBase) || SHARED_PROXY_URL;
+  if (!base) return [];
+  try {
+    const origin = new URL(base).origin;
+    const res = await fetch(origin + '/health', { method: 'GET' });
+    if (!res.ok) return [];
+    const j = await res.json();
+    return Array.isArray(j.models) ? j.models : [];
+  } catch (e) {
+    return [];
+  }
+}
+
+function refreshCatalog() {
+  catalog = buildCatalog({
+    localSupported: !!localSupport.ok,
+    localModels: MODELS,
+    proxyModels,
+    ownEntries: keysByScope(state.keys, 'private')
+  });
+  renderModelPicker();
+}
+
+function renderModelPicker() {
+  const sel = $('#modelPick');
+  if (!sel) return;
+  const prev = state.settings.activeModelId;
+  sel.innerHTML = '';
+  for (const e of catalog) {
+    const o = document.createElement('option');
+    o.value = e.id;
+    o.textContent = e.label;
+    sel.appendChild(o);
+  }
+  const active = findEntry(catalog, prev) || defaultEntry(catalog);
+  if (active) {
+    state.settings.activeModelId = active.id;
+    sel.value = active.id;
+    save();
+  }
+}
+
+async function askWith(entry, messages, maxTokens = 600) {
+  const plan = enginePlan(entry, state, SHARED_PROXY_URL);
+  if (!plan) return { error: 'الموديل مش متاح دلوقتي' };
+  if (plan.kind === 'local') {
+    if (!(engine && engine.kind === 'local' && engine.ready)) return { error: 'المحرك المحلي مش محمّل' };
+    let text = '';
+    try { for await (const d of engine.stream(messages, { maxTokens })) text += d; }
+    catch (e) { return { error: e && e.message ? e.message : String(e) }; }
+    return { text };
+  }
+  const eng = new RemoteEngine({ base: plan.base, key: plan.key, model: plan.model });
+  let text = '';
+  try { for await (const d of eng.stream(messages, { maxTokens })) text += d; }
+  catch (e) { return { error: e && e.message ? e.message : String(e) }; }
+  return { text };
+}
+
+function renderCompare(question, results) {
+  const node = addMessageNode('bot', '', Date.now());
+  const body = node.querySelector('.msg-body');
+  const wrap = document.createElement('div');
+  wrap.className = 'compare';
+  for (const r of results) {
+    const card = document.createElement('div');
+    card.className = 'cmp-card';
+    const h = document.createElement('h5');
+    h.textContent = r.label;
+    const b = document.createElement('div');
+    b.className = 'cmp-body';
+    b.textContent = r.error ? 'تعذر: ' + r.error : (r.text || '(رد فاضي)');
+    const m = document.createElement('div');
+    m.className = 'cmp-meta';
+    m.textContent = r.error ? '' : (r.text || '').trim().split(/\s+/).length + ' كلمة';
+    card.append(h, b, m);
+    wrap.appendChild(card);
+  }
+  body.textContent = '';
+  body.appendChild(wrap);
+  const head = document.createElement('div');
+  head.className = 'msg-foot';
+  head.textContent = 'مقارنة على: ' + question.slice(0, 60);
+  body.appendChild(head);
 }
 
 /* ============ بناء الرسائل ============ */
@@ -715,6 +822,7 @@ function bindSettings() {
     save();
     kf.hidden = true;
     fillSettings();
+    refreshCatalog();
     try { ensureRemoteEngine(); } catch (e) {}
   });
   $('#kfCancel').addEventListener('click', () => { kf.hidden = true; });
@@ -778,6 +886,7 @@ function keyCard(k) {
     engine = null;
     save();
     fillSettings();
+    refreshCatalog();
     try { ensureRemoteEngine(); } catch (e) {}
     updateSendState();
   });
@@ -900,6 +1009,83 @@ el.composer.addEventListener('submit', ev => {
   sendMessage(text).finally(() => { engineBusy = false; updateSendState(); });
 });
 
+$('#modelPick').addEventListener('change', async ev => {
+  state.settings.activeModelId = ev.target.value;
+  save();
+  const entry = findEntry(catalog, ev.target.value);
+  if (!entry) return;
+  const plan = enginePlan(entry, state, SHARED_PROXY_URL);
+  if (!plan) return;
+  if (plan.kind === 'remote') {
+    engine = new RemoteEngine({ base: plan.base, key: plan.key, model: plan.model });
+    setChip(entry.label, true);
+    el.pill.textContent = 'الموديل: ' + entry.label;
+  } else {
+    el.pill.textContent = 'محلي على جهازك';
+  }
+});
+
+function openCompare() {
+  const a = $('#cmpA');
+  const b = $('#cmpB');
+  const usable = catalog.filter(e => e.source !== 'local' || (engine && engine.kind === 'local' && engine.ready));
+  if (usable.length < 2) {
+    const out = $('#cmpOut');
+    out.hidden = false;
+    out.className = 'bad';
+    out.textContent = 'المقارنة محتاجة موديلين متاحين. لو المحرك المحلي مش محمّل، ضيف مفتاحك أو استخدم المفاتيح الجاهزة لما تتوصل.';
+    el.dlgCompare.showModal();
+    return;
+  }
+  for (const sel of [a, b]) {
+    sel.innerHTML = '';
+    for (const e of usable) {
+      const o = document.createElement('option');
+      o.value = e.id;
+      o.textContent = e.label;
+      sel.appendChild(o);
+    }
+  }
+  a.value = usable[0].id;
+  b.value = usable[1].id;
+  $('#cmpOut').hidden = true;
+  el.dlgCompare.showModal();
+}
+
+$('#btnCompare').addEventListener('click', openCompare);
+$('#btnCompareClose').addEventListener('click', () => el.dlgCompare.close());
+$('#btnRunCompare').addEventListener('click', async () => {
+  const out = $('#cmpOut');
+  const question = el.input.value.trim();
+  if (!question) {
+    out.hidden = false;
+    out.className = 'bad';
+    out.textContent = 'اكتب السؤال في خانة الكتابة الأول.';
+    return;
+  }
+  const ea = findEntry(catalog, $('#cmpA').value);
+  const eb = findEntry(catalog, $('#cmpB').value);
+  if (!ea || !eb) return;
+  out.hidden = false;
+  out.className = '';
+  out.textContent = 'بشتغل على الاتنين…';
+  const chat = currentChat();
+  const messages = buildMessages(chat);
+  const [ra, rb] = await Promise.all([
+    askWith(ea, messages),
+    askWith(eb, messages)
+  ]);
+  el.dlgCompare.close();
+  renderCompare(question, [
+    { label: ea.label, text: ra.text, error: ra.error },
+    { label: eb.label, text: rb.text, error: rb.error }
+  ]);
+  const userMsg = { role: 'user', content: question, ts: Date.now() };
+  chat.messages.push(userMsg);
+  chat.messages.push({ role: 'assistant', content: 'مقارنة بين ' + ea.label + ' و' + eb.label, ts: Date.now() });
+  save(); renderChats(); scrollBottom();
+});
+
 el.mic.addEventListener('click', startMic);
 $('#btnDrawer').addEventListener('click', openDrawer);
 $('#btnDrawerClose').addEventListener('click', closeDrawer);
@@ -976,6 +1162,8 @@ if (state.settings.engine === 'remote' && activeKey(state)) { try { ensureRemote
 (async () => {
   const s = await LocalEngine.supported();
   localSupport = s;
+  proxyModels = await loadProxyModels();
+  refreshCatalog();
   if (s.ok) {
     setEngineCard('المحرك المحلي جاهز للتحميل', 'اضغط «حمّل المحرك» وخلّي الصفحة مفتوحة لحد ما يخلص. بعد كده كل حاجة بتشتغل على جهازك.', '');
     setChip('جاهز للتحميل', false);
