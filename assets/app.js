@@ -1,35 +1,35 @@
-import { MODELS, LocalEngine, RemoteEngine } from './engines.js?v=0413y';
-import { createSkills } from './skills.js?v=0413y';
-import { detectSkill, fallbackReply, scanUrl } from './router.js?v=0413y';
+import { MODELS, LocalEngine, RemoteEngine } from './engines.js?v=0413z';
+import { createSkills } from './skills.js?v=0413z';
+import { detectSkill, fallbackReply, scanUrl } from './router.js?v=0413z';
 import {
   KEY_PROVIDERS, provider as keyProvider, maskKey, validateEntry, makeEntry,
   upsertKey, removeKey, keysByScope, activeKey, describeActive, engineConfigFromKey, testKey, resolveEngine, modelsFor
-} from './keys.js?v=0413y';
-import { SHARED_PROXY_URL, SHARED_MODEL, SITES, SCAN_SERVICES } from './config.js?v=0413y';
-import { buildCatalog, findEntry, defaultEntry, enginePlan, canAnswer } from './catalog.js?v=0413y';
-import { PROMPTS, PROMPT_CATEGORIES, searchPrompts } from './prompts.js?v=0413y';
-import { imageRequestBody, imageError, fileNameFor, imageIntent, IMAGE_MODELS, IMAGE_SIZES, sizeOf } from './images.js?v=0413y';
-import { proofFor } from './proof.js?v=0413y';
+} from './keys.js?v=0413z';
+import { SHARED_PROXY_URL, SHARED_MODEL, SITES, SCAN_SERVICES } from './config.js?v=0413z';
+import { buildCatalog, findEntry, defaultEntry, enginePlan, canAnswer } from './catalog.js?v=0413z';
+import { PROMPTS, PROMPT_CATEGORIES, searchPrompts } from './prompts.js?v=0413z';
+import { imageRequestBody, imageError, fileNameFor, imageIntent, IMAGE_MODELS, IMAGE_SIZES, sizeOf } from './images.js?v=0413z';
+import { proofFor } from './proof.js?v=0413z';
 // المكتبة اختيارية في التحميل: لو الملف مش منشور، الصفحة كلها تفضل شغالة.
-const libMod = await import('./library.js?v=0413y').catch(() => null);
+const libMod = await import('./library.js?v=0413z').catch(() => null);
 const loadLibrary = libMod ? libMod.loadLibrary : async () => ({ skills: [], animations: [], prompts: [], ok: false, errors: ['library-unavailable'] });
 const buildIndex = libMod ? libMod.buildIndex : () => [];
 const libSearch = libMod ? libMod.search : () => [];
 const kindLabel = libMod ? libMod.kindLabel : () => '';
 const codeItem = libMod ? libMod.codeItem : () => null;
 const itemLink = libMod ? libMod.itemLink : () => '';
-import { buildChain, nextCandidate, shouldRetry, failureLine } from './fallback.js?v=0413y';
-import { crewReviewPrompt, pickReviewer, crewSummary, crewHeadline } from './crew.js?v=0413y';
+import { buildChain, nextCandidate, shouldRetry, failureLine } from './fallback.js?v=0413z';
+import { crewReviewPrompt, pickReviewer, crewSummary, crewHeadline } from './crew.js?v=0413z';
 // ملف الفريق بيتحمّل بشكل اختياري: لو مش منشور، الصفحة كلها تفضل شغالة عادي.
-const teamMod = await import('./team.js?v=0413y').catch(() => null);
+const teamMod = await import('./team.js?v=0413z').catch(() => null);
 const TEAM_STEPS = teamMod ? teamMod.TEAM_STEPS : [];
 const unlockTeamApi = teamMod ? teamMod.unlockTeam : async () => ({ ok: false });
 const pickThree = teamMod ? teamMod.pickThree : () => [];
 const draftMessages = teamMod ? teamMod.draftMessages : () => [];
 const critiqueMessages = teamMod ? teamMod.critiqueMessages : () => [];
 const reviewMessages = teamMod ? teamMod.reviewMessages : () => [];
-import { isConfigured, applyProvider } from './remote.js?v=0413y';
-import { VERSIONS, CURRENT_VERSION } from './changelog.js?v=0413y';
+import { isConfigured, applyProvider } from './remote.js?v=0413z';
+import { VERSIONS, CURRENT_VERSION } from './changelog.js?v=0413z';
 
 /* ============ التخزين ============ */
 const KEY = 'aql.v1';
@@ -496,7 +496,20 @@ function findSite(text) {
   return best;
 }
 
-function systemPrompt() {
+function activeSkillsOf(chat) {
+  const ids = (chat && Array.isArray(chat.skills)) ? chat.skills : [];
+  return ids.map(id => skills.list.find(s => s.id === id)).filter(Boolean);
+}
+
+function skillBlock(chat) {
+  const act = activeSkillsOf(chat);
+  if (!act.length) return '';
+  const lines = act.map(s => '- ' + s.id + ' (' + s.title + '): ' + s.desc + (s.example ? ' — مثال مدخل: ' + s.example : '')).join('\n');
+  return '\n\nمهارات مفعّلة في المحادثة دي (المستخدم فعّلها بنفسه، فمطلوبة دلوقتي):\n' + lines +
+    '\nقاعدة: لو السؤال محتاج واحدة منهم، نفّذها بالسطر [[tool:id {"المدخل":"..."}]] قبل ما تجاوب، وابني الجواب على نتيجتها. لو مش محتاجة، متستعملهاش. ممنوع تقول إنك استخدمت مهارة مش في القايمة دي، أو إنك نفّذت مهارة والنتيجة مرجعتش.';
+}
+
+function systemPrompt(chat) {
   const lenLine = state.settings.len === 'long'
     ? 'فصّل لما الموضوع يستاهل، بخطوات مرتبة وأمثلة.'
     : state.settings.len === 'normal'
@@ -516,7 +529,7 @@ function systemPrompt() {
 وبعد ما ترجعلك النتيجة، كمّل الإجابة بالعربي. متكتبش السطر ده لو مش محتاجه.
 
 المهارات المتاحة:
-${tools}
+${tools}${skillBlock(chat)}
 
 ${mem ? 'اللي بتعرفه عن أيمن:\n' + mem : ''}
 ${notes ? '\nملاحظاته المحفوظة:\n' + notes : ''}
@@ -540,7 +553,7 @@ function libraryContext(chat) {
 }
 
 function buildMessages(chat, extra = []) {
-  const msgs = [{ role: 'system', content: systemPrompt() + libraryContext(chat) }];
+  const msgs = [{ role: 'system', content: systemPrompt(chat) + libraryContext(chat) }];
   const recent = chat.messages.filter(m => m.role === 'user' || m.role === 'assistant').slice(-12);
   for (const m of recent) {
     msgs.push({ role: m.role, content: m.clean || m.content });
@@ -613,7 +626,8 @@ function addMessageNode(role, text, ts, animate = true) {
 function toolCardEl(tool) {
   const div = document.createElement('div');
   div.className = 'tool-card';
-  div.innerHTML = '<svg><use href="#i-tools"/></svg><div><strong>' + escapeHtml(tool.id) + '</strong><br><code>' + escapeHtml(tool.text || '') + '</code></div>';
+  const meta = skills.list.find(x => x.id === tool.id);
+  div.innerHTML = '<svg><use href="#i-tools"/></svg><div><strong>' + escapeHtml(meta ? meta.title + ' · ' + tool.id : tool.id) + '</strong><br><code>' + escapeHtml(tool.text || '') + '</code></div>';
   return div;
 }
 
@@ -1044,7 +1058,7 @@ function renderChats() {
     b.className = 'item' + (c.id === state.currentChatId ? ' is-on' : '');
     b.innerHTML = '<span dir="auto">' + escapeHtml(c.title || 'محادثة') + '</span><small>' + new Date(c.createdAt).toLocaleDateString('ar-EG', { day: 'numeric', month: 'short' }) + '</small>';
     b.addEventListener('click', () => {
-      state.currentChatId = c.id; save(); renderThread(); renderChats(); closeDrawer();
+      state.currentChatId = c.id; save(); renderThread(); renderChats(); renderSkillChips(); closeDrawer();
     });
     const del = document.createElement('button');
     del.className = 'icon-btn';
@@ -1053,7 +1067,7 @@ function renderChats() {
       ev.stopPropagation();
       state.chats = state.chats.filter(x => x.id !== c.id);
       if (state.currentChatId === c.id) state.currentChatId = state.chats[0] ? state.chats[0].id : null;
-      save(); renderChats(); renderThread();
+      save(); renderChats(); renderThread(); renderSkillChips();
     });
     b.appendChild(del);
     pane.appendChild(b);
@@ -1140,15 +1154,63 @@ function renderPrompts(filter = '') {
   if (!list.length) pane.insertAdjacentHTML('beforeend', '<p class="empty">مفيش برومت مطابق.</p>');
 }
 
+/* ============ مهارات مفعّلة في المحادثة ============ */
+function ensureSkillChips() {
+  const form = document.getElementById('composer');
+  if (!form) return null;
+  let box = document.getElementById('skillChips');
+  if (!box) {
+    box = document.createElement('div');
+    box.id = 'skillChips';
+    box.style.cssText = 'display:none;flex-wrap:wrap;gap:6px;padding:0 2px 6px';
+    form.insertBefore(box, form.firstChild);
+  }
+  return box;
+}
+
+function renderSkillChips() {
+  const box = ensureSkillChips();
+  if (!box) return;
+  const act = activeSkillsOf(currentChat());
+  box.innerHTML = '';
+  box.style.display = act.length ? 'flex' : 'none';
+  for (const s of act) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'pill';
+    b.style.cssText = 'display:inline-flex;align-items:center;gap:6px;font-size:.75rem';
+    b.title = 'اقفل المهارة';
+    b.innerHTML = '<span>' + escapeHtml(s.title) + '</span><span aria-hidden="true">×</span>';
+    b.addEventListener('click', () => toggleSkill(s.id));
+    box.appendChild(b);
+  }
+}
+
+function toggleSkill(id) {
+  const chat = currentChat();
+  const ids = Array.isArray(chat.skills) ? chat.skills.slice() : [];
+  const i = ids.indexOf(id);
+  if (i >= 0) ids.splice(i, 1); else ids.push(id);
+  chat.skills = ids;
+  save();
+  renderSkillChips();
+  renderTools();
+}
+
 /* ============ نافذة الأدوات ============ */
 function renderTools() {
   const list = $('#toolsList'), pick = $('#toolPick');
   list.innerHTML = '';
   pick.innerHTML = '';
+  const on = activeSkillsOf(currentChat()).map(s => s.id);
   for (const s of skills.list) {
-    const row = document.createElement('div');
-    row.className = 'tool-row';
-    row.innerHTML = '<strong>' + escapeHtml(s.title) + ' <code>' + escapeHtml(s.id) + '</code></strong><em>' + escapeHtml(s.desc) + '</em>';
+    const row = document.createElement('button');
+    row.type = 'button';
+    row.className = 'tool-row' + (on.includes(s.id) ? ' is-on' : '');
+    row.style.cssText = 'width:100%;text-align:start;cursor:pointer;border-radius:12px' + (on.includes(s.id) ? ';outline:2px solid var(--accent,#e8b84b)' : '');
+    row.innerHTML = '<strong>' + escapeHtml(s.title) + ' <code>' + escapeHtml(s.id) + '</code></strong><em>' + escapeHtml(s.desc) + '</em>' +
+      (on.includes(s.id) ? '<span class="pill" style="font-size:.7rem">مفعّلة في المحادثة</span>' : '');
+    row.addEventListener('click', () => toggleSkill(s.id));
     list.appendChild(row);
     const o = document.createElement('option');
     o.value = s.id;
@@ -2059,6 +2121,7 @@ if (!state.activeKeyId && state.keys.length) {
 bindSettings();
 renderThread();
 renderChats();
+renderSkillChips();
 updateSendState();
 if (state.settings.engine === 'remote' && activeKey(state)) { try { ensureRemoteEngine(); } catch (e) {} }
 
