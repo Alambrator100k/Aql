@@ -1,20 +1,27 @@
-import { MODELS, LocalEngine, RemoteEngine } from './engines.js?v=0413g';
-import { createSkills } from './skills.js?v=0413g';
-import { detectSkill, fallbackReply } from './router.js?v=0413g';
+import { MODELS, LocalEngine, RemoteEngine } from './engines.js?v=0413h';
+import { createSkills } from './skills.js?v=0413h';
+import { detectSkill, fallbackReply } from './router.js?v=0413h';
 import {
   KEY_PROVIDERS, provider as keyProvider, maskKey, validateEntry, makeEntry,
   upsertKey, removeKey, keysByScope, activeKey, describeActive, engineConfigFromKey, testKey, resolveEngine, modelsFor
-} from './keys.js?v=0413g';
-import { SHARED_PROXY_URL, SHARED_MODEL } from './config.js?v=0413g';
-import { buildCatalog, findEntry, defaultEntry, enginePlan, canAnswer } from './catalog.js?v=0413g';
-import { PROMPTS, PROMPT_CATEGORIES, searchPrompts } from './prompts.js?v=0413g';
-import { imageRequestBody, imageError, fileNameFor, imageIntent, IMAGE_MODELS, IMAGE_SIZES, sizeOf } from './images.js?v=0413g';
-import { proofFor } from './proof.js?v=0413g';
-import { buildChain, nextCandidate, shouldRetry, failureLine } from './fallback.js?v=0413g';
-import { crewReviewPrompt, pickReviewer, crewSummary, crewHeadline } from './crew.js?v=0413g';
-import { passwordOk, pickThree, draftMessages, critiqueMessages, reviewMessages, TEAM_STEPS } from './team.js?v=0413g';
-import { isConfigured, applyProvider } from './remote.js?v=0413g';
-import { VERSIONS, CURRENT_VERSION } from './changelog.js?v=0413g';
+} from './keys.js?v=0413h';
+import { SHARED_PROXY_URL, SHARED_MODEL } from './config.js?v=0413h';
+import { buildCatalog, findEntry, defaultEntry, enginePlan, canAnswer } from './catalog.js?v=0413h';
+import { PROMPTS, PROMPT_CATEGORIES, searchPrompts } from './prompts.js?v=0413h';
+import { imageRequestBody, imageError, fileNameFor, imageIntent, IMAGE_MODELS, IMAGE_SIZES, sizeOf } from './images.js?v=0413h';
+import { proofFor } from './proof.js?v=0413h';
+import { buildChain, nextCandidate, shouldRetry, failureLine } from './fallback.js?v=0413h';
+import { crewReviewPrompt, pickReviewer, crewSummary, crewHeadline } from './crew.js?v=0413h';
+// ملف الفريق بيتحمّل بشكل اختياري: لو مش منشور، الصفحة كلها تفضل شغالة عادي.
+const teamMod = await import('./team.js?v=0413h').catch(() => null);
+const TEAM_STEPS = teamMod ? teamMod.TEAM_STEPS : [];
+const passwordOk = teamMod ? teamMod.passwordOk : async () => false;
+const pickThree = teamMod ? teamMod.pickThree : () => [];
+const draftMessages = teamMod ? teamMod.draftMessages : () => [];
+const critiqueMessages = teamMod ? teamMod.critiqueMessages : () => [];
+const reviewMessages = teamMod ? teamMod.reviewMessages : () => [];
+import { isConfigured, applyProvider } from './remote.js?v=0413h';
+import { VERSIONS, CURRENT_VERSION } from './changelog.js?v=0413h';
 
 /* ============ التخزين ============ */
 const KEY = 'aql.v1';
