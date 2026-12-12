@@ -10,7 +10,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Rubik:wght@300;400;500;600;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="assets/app.css?v=0414d">
+<link rel="stylesheet" href="assets/app.css?v=0414g">
 </head>
 <body>
 
@@ -131,15 +131,16 @@
       <span class="pill" id="enginePill"><svg><use href="#i-shield"/></svg><span>محلي على جهازك</span></span>
       <label class="modelpick" title="اختار الموديل">
         <svg><use href="#i-chip"/></svg>
-        <select id="modelPick" aria-label="الموديل"></select>
+        <select id="modelPick" aria-label="الموديل" aria-describedby="modelAvailability"></select>
       </label>
+      <span class="hint" id="modelAvailability" hidden></span>
       <button type="button" class="pill compare-btn" id="btnPolish" title="كتابة متقنة">
         <svg><use href="#i-book"/></svg><span>كتابة متقنة</span>
       </button>
       <button type="button" class="pill compare-btn" id="btnImage" title="ولّد صورة">
         <svg><use href="#i-spark"/></svg><span>صورة</span>
       </button>
-      <button type="button" class="pill compare-btn" id="btnCompare" title="فريق: موديلين ومراجع">
+      <button type="button" class="pill compare-btn" id="btnCompare" title="فريق: نقاش بين الموديلات">
         <svg><use href="#i-tools"/></svg><span>فريق</span>
       </button>
       <span class="pill ghost" id="skillHint">٢٠ مهارة شغالة محليًا</span>
@@ -325,7 +326,7 @@
 <dialog class="sheet" id="dlgCompare">
   <div class="sheet-inner">
     <header class="sheet-head">
-      <strong>الفريق — تلات موديلات</strong>
+      <strong>الفريق · جولتين وحكم</strong>
       <button class="icon-btn" id="btnCompareClose" aria-label="إغلاق"><svg><use href="#i-close"/></svg></button>
     </header>
     <div class="sheet-body">
@@ -336,10 +337,11 @@
         <p class="hint" id="teamPassOut"></p>
       </div>
       <div id="teamBody" hidden>
-        <p class="hint">تلات خطوات على تلات موديلات: الأول يكتب مسودة، التاني ينقدها ويكتب نسخة أحسن، والتالت يراجع الاتنين ويطلع الجواب النهائي. كل خطوة بتظهر لوحدها.</p>
-        <label class="field"><span>١) المسودة</span><select id="cmpA"></select></label>
-        <label class="field"><span>٢) النقد وإعادة الكتابة</span><select id="cmpB"></select></label>
-        <label class="field"><span>٣) المراجعة النهائية</span><select id="cmpRev"></select></label>
+        <p class="hint">الموديلات بترد على بعض في جولتين، وبعدها موديل تاني بيحكم. صاحب الطرح بيرجع يرد في الجولة التانية. السؤال والردود السابقة بيتبعتوا للموديلات اللي تختارها. افتح سلسلة الفريق عشان تقرا النقاش بالترتيب.</p>
+        <label class="field"><span>١) صاحب الطرح</span><select id="cmpA"></select></label>
+        <label class="field"><span>٢) المشارك الأول</span><select id="cmpB"></select></label>
+        <label class="field"><span>٣) المشارك التاني</span><select id="cmpRewrite"></select></label>
+        <label class="field"><span>٤) الحكم النهائي</span><select id="cmpRev"></select></label>
         <button type="button" class="btn btn-primary wide" id="btnRunCompare">شغّل الفريق</button>
         <p class="hint" id="cmpOut" hidden></p>
       </div>
@@ -399,6 +401,6 @@
   </article>
 </template>
 
-<script type="module" src="assets/app.js?v=0414f"></script>
+<script type="module" src="assets/app.js?v=0414g"></script>
 </body>
 </html>
