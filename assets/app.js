@@ -1,18 +1,19 @@
-import { MODELS, LocalEngine, RemoteEngine } from './engines.js?v=0413d';
-import { createSkills } from './skills.js?v=0413d';
-import { detectSkill, fallbackReply } from './router.js?v=0413d';
+import { MODELS, LocalEngine, RemoteEngine } from './engines.js?v=0413e';
+import { createSkills } from './skills.js?v=0413e';
+import { detectSkill, fallbackReply } from './router.js?v=0413e';
 import {
   KEY_PROVIDERS, provider as keyProvider, maskKey, validateEntry, makeEntry,
   upsertKey, removeKey, keysByScope, activeKey, describeActive, engineConfigFromKey, testKey, resolveEngine, modelsFor
-} from './keys.js?v=0413d';
-import { SHARED_PROXY_URL, SHARED_MODEL } from './config.js?v=0413d';
-import { buildCatalog, findEntry, defaultEntry, enginePlan, canAnswer } from './catalog.js?v=0413d';
-import { PROMPTS, PROMPT_CATEGORIES, searchPrompts } from './prompts.js?v=0413d';
-import { buildImageUrl, imageError, fileNameFor, imageIntent, IMAGE_MODELS, IMAGE_SIZES, sizeOf, hasArabic, translationPrompt, cleanPrompt } from './images.js?v=0413d';
-import { buildChain, nextCandidate, shouldRetry, failureLine } from './fallback.js?v=0413d';
-import { crewReviewPrompt, pickReviewer, crewSummary, crewHeadline } from './crew.js?v=0413d';
-import { isConfigured, applyProvider } from './remote.js?v=0413d';
-import { VERSIONS, CURRENT_VERSION } from './changelog.js?v=0413d';
+} from './keys.js?v=0413e';
+import { SHARED_PROXY_URL, SHARED_MODEL } from './config.js?v=0413e';
+import { buildCatalog, findEntry, defaultEntry, enginePlan, canAnswer } from './catalog.js?v=0413e';
+import { PROMPTS, PROMPT_CATEGORIES, searchPrompts } from './prompts.js?v=0413e';
+import { buildImageUrl, imageError, fileNameFor, imageIntent, IMAGE_MODELS, IMAGE_SIZES, sizeOf, hasArabic, translationPrompt, cleanPrompt } from './images.js?v=0413e';
+import { buildChain, nextCandidate, shouldRetry, failureLine } from './fallback.js?v=0413e';
+import { crewReviewPrompt, pickReviewer, crewSummary, crewHeadline } from './crew.js?v=0413e';
+import { passwordOk, pickThree, draftMessages, critiqueMessages, reviewMessages, TEAM_STEPS } from './team.js?v=0413e';
+import { isConfigured, applyProvider } from './remote.js?v=0413e';
+import { VERSIONS, CURRENT_VERSION } from './changelog.js?v=0413e';
 
 /* ============ التخزين ============ */
 const KEY = 'aql.v1';
@@ -418,6 +419,7 @@ function renderThread() {
     if (m.tool) bodyEl.appendChild(toolCardEl(m.tool));
     if (m.image) appendImageTo(node, m.image);
     if (m.crew) bodyEl.appendChild(crewCards(m.crew));
+    if (m.team) bodyEl.appendChild(teamCards(m.team));
   }
   scrollBottom();
 }
@@ -1229,6 +1231,7 @@ function openCompare() {
       sel.appendChild(o);
     }
   }
+  const three = pickThree(catalog);
   a.value = usable[0].id;
   b.value = usable[1].id;
   if (rev) {
@@ -1239,66 +1242,141 @@ function openCompare() {
       o.textContent = e.label;
       rev.appendChild(o);
     }
-    const pick = pickReviewer(usable.map(e => ({ id: e.id, source: e.source })), a.value, b.value);
-    rev.value = (pick && pick.id) || a.value;
+    if (three[2]) rev.value = three[2].id;
+    else {
+      const pick = pickReviewer(usable.map(e => ({ id: e.id, source: e.source })), a.value, b.value);
+      rev.value = (pick && pick.id) || a.value;
+    }
   }
   $('#cmpOut').hidden = true;
+  if ($('#teamSteps')) { $('#teamSteps').hidden = true; $('#teamSteps').innerHTML = ''; }
+  renderTeamGate();
   el.dlgCompare.showModal();
 }
 
 $('#btnCompare').addEventListener('click', openCompare);
 $('#btnCompareClose').addEventListener('click', () => el.dlgCompare.close());
+const TEAM_UNLOCK = 'aql.team.unlocked';
+
+function teamUnlocked() {
+  try { return sessionStorage.getItem(TEAM_UNLOCK) === '1'; } catch (e) { return false; }
+}
+
+function renderTeamGate() {
+  const gate = $('#teamGate');
+  const body = $('#teamBody');
+  if (!gate || !body) return;
+  const on = teamUnlocked();
+  gate.hidden = on;
+  body.hidden = !on;
+}
+
+async function unlockTeam() {
+  const inp = $('#teamPass');
+  const out = $('#teamPassOut');
+  const val = inp ? inp.value : '';
+  if (!val) { out.className = 'hint bad'; out.textContent = 'اكتب كلمة السر.'; return; }
+  let ok = false;
+  try { ok = await passwordOk(val); } catch (e) { ok = false; }
+  if (!ok) {
+    out.className = 'hint bad';
+    out.textContent = 'كلمة السر غلط.';
+    if (inp) inp.value = '';
+    return;
+  }
+  try { sessionStorage.setItem(TEAM_UNLOCK, '1'); } catch (e) {}
+  if (inp) inp.value = '';
+  out.textContent = '';
+  renderTeamGate();
+}
+
+function teamStepCard(n, label, model, text, error) {
+  const card = document.createElement('div');
+  card.className = 'team-step';
+  const h = document.createElement('div');
+  h.className = 'team-step-head';
+  h.textContent = n + ') ' + label + ' — ' + model;
+  const b = document.createElement('div');
+  b.className = 'team-step-body';
+  if (error) { b.textContent = 'تعذر: ' + error; b.classList.add('bad'); }
+  else b.innerHTML = mdToHtml(text || '(رد فاضي)');
+  card.append(h, b);
+  return card;
+}
+
+function teamCards(team) {
+  const wrap = document.createElement('div');
+  wrap.className = 'team-flow';
+  for (const st of (team && team.steps) || []) {
+    wrap.appendChild(teamStepCard(st.n, st.label, st.model, st.text, st.error));
+  }
+  return wrap;
+}
+
 $('#btnRunCompare').addEventListener('click', async () => {
-  const out = $('#cmpOut');
   const question = el.input.value.trim();
+  const out = $('#cmpOut');
   if (!question) {
     out.hidden = false;
     out.className = 'bad';
     out.textContent = 'اكتب السؤال في خانة الكتابة الأول.';
     return;
   }
-  const ea = findEntry(catalog, $('#cmpA').value);
-  const eb = findEntry(catalog, $('#cmpB').value);
-  if (!ea || !eb) return;
-  const revBox = $('#cmpReview');
-  const withReview = !!(revBox && revBox.checked);
-  const er = withReview ? (findEntry(catalog, ($('#cmpRev') || {}).value) || ea) : null;
-
-  out.hidden = false;
-  out.className = '';
-  out.textContent = withReview ? 'بسأل الاتنين، وبعدهم المراجع…' : 'بشتغل على الاتنين…';
-  const chat = currentChat();
-  const messages = buildMessages(chat);
-  const [ra, rb] = await Promise.all([askWith(ea, messages), askWith(eb, messages)]);
-  const results = [
-    { label: ea.label, text: ra.text, error: ra.error },
-    { label: eb.label, text: rb.text, error: rb.error }
-  ];
-
-  let review = null;
-  if (er) {
-    out.textContent = 'المراجع بيراجع…';
-    const rmsg = [
-      { role: 'system', content: systemPrompt() },
-      { role: 'user', content: crewReviewPrompt(question, results[0], results[1]) }
-    ];
-    const rr = await askWith(er, rmsg, 700);
-    review = { label: er.label, text: rr.text, error: rr.error };
+  if (!teamUnlocked()) {
+    out.hidden = false;
+    out.className = 'bad';
+    out.textContent = 'الفريق مقفول بكلمة سر. اكتبها فوق.';
+    return;
   }
-
-  const summary = crewSummary(results[0], results[1], review || {});
+  const picks = [$('#cmpA').value, $('#cmpB').value, $('#cmpRev').value].map(id => findEntry(catalog, id)).filter(Boolean);
+  if (picks.length < 3) {
+    out.hidden = false; out.className = 'bad';
+    out.textContent = 'الفريق محتاج تلات موديلات سحابية متاحة.';
+    return;
+  }
   el.dlgCompare.close();
-  renderCompare(question, results, review, withReview ? summary : null);
+  const chat = currentChat();
   chat.messages.push({ role: 'user', content: question, ts: Date.now() });
+  const node = addMessageNode('user', question, Date.now());
+  const botNode = addMessageNode('bot', '', Date.now());
+  const holder = botNode.querySelector('.msg-body');
+  holder.textContent = '';
+  const flow = document.createElement('div');
+  flow.className = 'team-flow';
+  holder.appendChild(flow);
+  scrollBottom();
+
+  const done = [];
+  const run = async (i, entry, messages) => {
+    const card = teamStepCard(TEAM_STEPS[i].n, TEAM_STEPS[i].label, entry.label, '', null);
+    const b = card.querySelector('.team-step-body');
+    b.innerHTML = '<span class="typing"><i></i><i></i><i></i></span>';
+    flow.appendChild(card);
+    scrollBottom();
+    const r = await askWith(entry, messages, 700);
+    if (r.error) { b.textContent = 'تعذر: ' + r.error; b.classList.add('bad'); }
+    else b.innerHTML = mdToHtml(r.text || '(رد فاضي)');
+    scrollBottom();
+    done.push({ n: TEAM_STEPS[i].n, label: TEAM_STEPS[i].label, model: entry.label, text: r.text || '', error: r.error || '' });
+    return r.text || '';
+  };
+
+  const draft = await run(0, picks[0], draftMessages(question));
+  const critique = await run(1, picks[1], critiqueMessages(question, draft));
+  const final = await run(2, picks[2], reviewMessages(question, draft, critique));
+
   chat.messages.push({
     role: 'assistant',
-    content: (review && review.text) ? review.text : crewHeadline(summary),
-    note: withReview ? crewHeadline(summary) : '',
+    content: final || 'الفريق مطلعش جواب نهائي.',
+    note: 'فريق: ' + picks.map(p => p.label).join(' ← '),
     ts: Date.now(),
-    crew: { a: results[0], b: results[1], review }
+    team: { question, steps: done }
   });
   save(); renderChats(); scrollBottom();
 });
+
+if ($('#btnTeamUnlock')) $('#btnTeamUnlock').addEventListener('click', unlockTeam);
+if ($('#teamPass')) $('#teamPass').addEventListener('keydown', ev => { if (ev.key === 'Enter') unlockTeam(); });
 
 /* ============ توليد الصور ============ */
 let lastImage = null;
