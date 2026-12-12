@@ -14,10 +14,15 @@
 #   - المسار لازم يطابق قائمة مسموحة حرفيًا لهذا المستودع.
 #   - مرفوض أي مسار فيه ".." أو بيبدأ بـ"/" أو تحت ".github/".
 #   - التوكن ما بيتكتبش جوه أي ملف؛ المحتوى المكتوب هو جسم الـissue وبس.
+#   - النشر بيتنفذ واحد ورا التاني (concurrency group) عشان رَفعتين متزامنتين
+#     ميتخانقوش على نفس الـbranch ويضيّعوا commit.
 name: publish
 on:
   issues:
     types: [opened, edited]
+concurrency:
+  group: publish
+  cancel-in-progress: false
 jobs:
   publish:
     if: github.event.issue.user.login == github.repository_owner && github.event.issue.author_association == 'OWNER'
@@ -31,7 +36,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           ISSUE_TITLE: ${{ github.event.issue.title }}
-          ALLOWLIST_JSON: '["CREDITS.md", "PUBLISH_QUEUE.md", "README.md", "ROADMAP.md", "SKILLS.md", "assets/app.css", "assets/app.js", "assets/catalog.js", "assets/changelog.js", "assets/config.js", "assets/crew.js", "assets/engines.js", "assets/fallback.js", "assets/images.js", "assets/keys.js", "assets/prompts.js", "assets/proof.js", "assets/remote.js", "assets/router.js", "assets/skills.js", "index.html", "worker/README.md", "worker/worker.js", "worker/wrangler.toml"]'
+          ALLOWLIST_JSON: '["CREDITS.md", "PUBLISH_QUEUE.md", "README.md", "ROADMAP.md", "SKILLS.md", "assets/app.css", "assets/app.js", "assets/catalog.js", "assets/changelog.js", "assets/config.js", "assets/crew.js", "assets/engines.js", "assets/fallback.js", "assets/images.js", "assets/keys.js", "assets/prompts.js", "assets/proof.js", "assets/remote.js", "assets/router.js", "assets/skills.js", "index.html", "tests/catalog.test.mjs", "tests/crew.test.mjs", "tests/fallback.test.mjs", "tests/images.test.mjs", "tests/keys.test.mjs", "tests/proof.test.mjs", "tests/remote.test.mjs", "tests/router.test.mjs", "tests/site.test.mjs", "tests/skills.test.mjs", "tests/worker.test.mjs", "worker/README.md", "worker/worker.js", "worker/wrangler.toml"]'
         run: |
           python3 - <<'PY'
           import base64, json, os, re, subprocess, sys
