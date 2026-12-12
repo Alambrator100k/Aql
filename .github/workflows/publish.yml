@@ -36,7 +36,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           ISSUE_TITLE: ${{ github.event.issue.title }}
-          ALLOWLIST_JSON: '["CREDITS.md", "PUBLISH_QUEUE.md", "README.md", "ROADMAP.md", "SKILLS.md", "assets/app.css", "assets/app.js", "assets/catalog.js", "assets/changelog.js", "assets/config.js", "assets/crew.js", "assets/engines.js", "assets/fallback.js", "assets/images.js", "assets/keys.js", "assets/prompts.js", "assets/proof.js", "assets/remote.js", "assets/router.js", "assets/skills.js", "index.html", "tests/catalog.test.mjs", "tests/crew.test.mjs", "tests/fallback.test.mjs", "tests/images.test.mjs", "tests/keys.test.mjs", "tests/proof.test.mjs", "tests/remote.test.mjs", "tests/router.test.mjs", "tests/site.test.mjs", "tests/skills.test.mjs", "tests/worker.test.mjs", "worker/README.md", "worker/worker.js", "worker/wrangler.toml"]'
+          ALLOWLIST_JSON: '["CREDITS.md", "PUBLISH_QUEUE.md", "README.md", "ROADMAP.md", "SKILLS.md", "assets/app.css", "assets/app.js", "assets/catalog.js", "assets/changelog.js", "assets/config.js", "assets/crew.js", "assets/engines.js", "assets/fallback.js", "assets/images.js", "assets/keys.js", "assets/prompts.js", "assets/proof.js", "assets/remote.js", "assets/router.js", "assets/skills.js", "assets/team.js", "index.html", "tests/catalog.test.mjs", "tests/crew.test.mjs", "tests/fallback.test.mjs", "tests/images.test.mjs", "tests/keys.test.mjs", "tests/proof.test.mjs", "tests/remote.test.mjs", "tests/router.test.mjs", "tests/site.test.mjs", "tests/skills.test.mjs", "tests/worker.test.mjs", "worker/README.md", "worker/worker.js", "worker/wrangler.toml"]'
         run: |
           python3 - <<'PY'
           import base64, json, os, re, subprocess, sys
