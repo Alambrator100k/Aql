@@ -192,7 +192,7 @@
             <button type="button" class="btn btn-ghost" data-add-key="shared">ضيف مفتاح مشترك</button>
           </section>
 
-          <form class="keyform" id="keyForm" hidden>
+          <div class="keyform" id="keyForm" hidden>
             <input type="hidden" id="kfId">
             <input type="hidden" id="kfScope">
             <label class="field"><span>الاسم</span><input id="kfLabel" type="text" placeholder="مثال: مفتاح الشغل" autocomplete="off"></label>
@@ -202,12 +202,12 @@
             <label class="field"><span>الموديل</span><input id="kfModel" type="text" placeholder="model-name" spellcheck="false"></label>
             <p class="hint" id="kfNote"></p>
             <div class="row">
-              <button type="submit" class="btn btn-primary">حفظ</button>
+              <button type="button" class="btn btn-primary" id="kfSave">حفظ</button>
               <button type="button" class="btn btn-ghost" id="kfTest">اختبر الأول</button>
               <button type="button" class="btn btn-ghost" id="kfCancel">إلغاء</button>
             </div>
             <p class="hint" id="kfOut" hidden></p>
-          </form>
+          </div>
 
           <details class="keyhelp">
             <summary>إزاي أجيب مفتاح مجاني في دقيقة؟</summary>
