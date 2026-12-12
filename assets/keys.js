@@ -47,6 +47,19 @@ export const KEY_PROVIDERS = [
   }
 ];
 
+export const PROVIDER_MODELS = {
+  groq: ['openai/gpt-oss-120b', 'openai/gpt-oss-20b', 'llama-3.3-70b-versatile', 'llama-3.1-8b-instant'],
+  gemini: ['gemini-3.8-flash', 'gemini-3.5-flash-lite', 'gemini-2.5-flash'],
+  openrouter: ['meta-llama/llama-3.3-70b-instruct:free', 'google/gemini-2.0-flash-exp:free'],
+  cohere: ['command-a-03-2025', 'command-r-plus-08-2024'],
+  proxy: ['groq/openai/gpt-oss-20b', 'groq/openai/gpt-oss-120b', 'gemini/gemini-3.8-flash', 'cohere/command-a-03-2025'],
+  custom: []
+};
+
+export function modelsFor(id) {
+  return PROVIDER_MODELS[id] || [];
+}
+
 export function provider(id) {
   return KEY_PROVIDERS.find(p => p.id === id) || null;
 }

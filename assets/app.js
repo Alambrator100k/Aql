@@ -3,7 +3,7 @@ import { createSkills } from './skills.js?v=0412b';
 import { detectSkill, fallbackReply } from './router.js?v=0412b';
 import {
   KEY_PROVIDERS, provider as keyProvider, maskKey, validateEntry, makeEntry,
-  upsertKey, removeKey, keysByScope, activeKey, describeActive, engineConfigFromKey, testKey, resolveEngine
+  upsertKey, removeKey, keysByScope, activeKey, describeActive, engineConfigFromKey, testKey, resolveEngine, modelsFor
 } from './keys.js?v=0412b';
 import { SHARED_PROXY_URL, SHARED_MODEL } from './config.js?v=0412b';
 import { PROMPTS, PROMPT_CATEGORIES, searchPrompts } from './prompts.js?v=0412b';
@@ -671,9 +671,20 @@ function bindSettings() {
     o.textContent = p.name;
     provSel.appendChild(o);
   }
+  const fillModelOptions = id => {
+    const dl = $('#kfModels');
+    if (!dl) return;
+    dl.innerHTML = '';
+    for (const m of modelsFor(id)) {
+      const o = document.createElement('option');
+      o.value = m;
+      dl.appendChild(o);
+    }
+  };
   provSel.addEventListener('change', () => {
     const p = keyProvider(provSel.value);
     if (!p) return;
+    fillModelOptions(provSel.value);
     $('#kfBase').value = p.base;
     $('#kfModel').value = p.model;
     $('#kfNote').textContent = p.note || '';
@@ -825,6 +836,15 @@ function openKeyForm(entry, scope) {
   $('#kfBase').value = entry ? entry.base : (p ? p.base : '');
   $('#kfModel').value = entry ? entry.model : (p ? p.model : '');
   $('#kfNote').textContent = p ? (p.note || '') : '';
+  const dl = $('#kfModels');
+  if (dl) {
+    dl.innerHTML = '';
+    for (const m of modelsFor($('#kfProvider').value)) {
+      const o = document.createElement('option');
+      o.value = m;
+      dl.appendChild(o);
+    }
+  }
   const out = $('#kfOut');
   out.hidden = true;
   out.textContent = '';

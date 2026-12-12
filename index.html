@@ -199,7 +199,8 @@
             <label class="field"><span>المزود</span><select id="kfProvider"></select></label>
             <label class="field"><span>المفتاح</span><input id="kfKey" type="password" placeholder="الصق المفتاح هنا" spellcheck="false" autocomplete="off"></label>
             <label class="field"><span>العنوان</span><input id="kfBase" type="url" placeholder="https://..." spellcheck="false"></label>
-            <label class="field"><span>الموديل</span><input id="kfModel" type="text" placeholder="model-name" spellcheck="false"></label>
+            <label class="field"><span>الموديل</span><input id="kfModel" type="text" placeholder="model-name" spellcheck="false" list="kfModels">
+            <datalist id="kfModels"></datalist></label>
             <p class="hint" id="kfNote"></p>
             <div class="row">
               <button type="button" class="btn btn-primary" id="kfSave">حفظ</button>
