@@ -1,35 +1,35 @@
-import { MODELS, LocalEngine, RemoteEngine } from './engines.js?v=0413v';
-import { createSkills } from './skills.js?v=0413v';
-import { detectSkill, fallbackReply, scanUrl } from './router.js?v=0413v';
+import { MODELS, LocalEngine, RemoteEngine } from './engines.js?v=0413w';
+import { createSkills } from './skills.js?v=0413w';
+import { detectSkill, fallbackReply, scanUrl } from './router.js?v=0413w';
 import {
   KEY_PROVIDERS, provider as keyProvider, maskKey, validateEntry, makeEntry,
   upsertKey, removeKey, keysByScope, activeKey, describeActive, engineConfigFromKey, testKey, resolveEngine, modelsFor
-} from './keys.js?v=0413v';
-import { SHARED_PROXY_URL, SHARED_MODEL, SITES, SCAN_SERVICES } from './config.js?v=0413v';
-import { buildCatalog, findEntry, defaultEntry, enginePlan, canAnswer } from './catalog.js?v=0413v';
-import { PROMPTS, PROMPT_CATEGORIES, searchPrompts } from './prompts.js?v=0413v';
-import { imageRequestBody, imageError, fileNameFor, imageIntent, IMAGE_MODELS, IMAGE_SIZES, sizeOf } from './images.js?v=0413v';
-import { proofFor } from './proof.js?v=0413v';
+} from './keys.js?v=0413w';
+import { SHARED_PROXY_URL, SHARED_MODEL, SITES, SCAN_SERVICES } from './config.js?v=0413w';
+import { buildCatalog, findEntry, defaultEntry, enginePlan, canAnswer } from './catalog.js?v=0413w';
+import { PROMPTS, PROMPT_CATEGORIES, searchPrompts } from './prompts.js?v=0413w';
+import { imageRequestBody, imageError, fileNameFor, imageIntent, IMAGE_MODELS, IMAGE_SIZES, sizeOf } from './images.js?v=0413w';
+import { proofFor } from './proof.js?v=0413w';
 // المكتبة اختيارية في التحميل: لو الملف مش منشور، الصفحة كلها تفضل شغالة.
-const libMod = await import('./library.js?v=0413v').catch(() => null);
+const libMod = await import('./library.js?v=0413w').catch(() => null);
 const loadLibrary = libMod ? libMod.loadLibrary : async () => ({ skills: [], animations: [], prompts: [], ok: false, errors: ['library-unavailable'] });
 const buildIndex = libMod ? libMod.buildIndex : () => [];
 const libSearch = libMod ? libMod.search : () => [];
 const kindLabel = libMod ? libMod.kindLabel : () => '';
 const codeItem = libMod ? libMod.codeItem : () => null;
 const itemLink = libMod ? libMod.itemLink : () => '';
-import { buildChain, nextCandidate, shouldRetry, failureLine } from './fallback.js?v=0413v';
-import { crewReviewPrompt, pickReviewer, crewSummary, crewHeadline } from './crew.js?v=0413v';
+import { buildChain, nextCandidate, shouldRetry, failureLine } from './fallback.js?v=0413w';
+import { crewReviewPrompt, pickReviewer, crewSummary, crewHeadline } from './crew.js?v=0413w';
 // ملف الفريق بيتحمّل بشكل اختياري: لو مش منشور، الصفحة كلها تفضل شغالة عادي.
-const teamMod = await import('./team.js?v=0413v').catch(() => null);
+const teamMod = await import('./team.js?v=0413w').catch(() => null);
 const TEAM_STEPS = teamMod ? teamMod.TEAM_STEPS : [];
 const unlockTeamApi = teamMod ? teamMod.unlockTeam : async () => ({ ok: false });
 const pickThree = teamMod ? teamMod.pickThree : () => [];
 const draftMessages = teamMod ? teamMod.draftMessages : () => [];
 const critiqueMessages = teamMod ? teamMod.critiqueMessages : () => [];
 const reviewMessages = teamMod ? teamMod.reviewMessages : () => [];
-import { isConfigured, applyProvider } from './remote.js?v=0413v';
-import { VERSIONS, CURRENT_VERSION } from './changelog.js?v=0413v';
+import { isConfigured, applyProvider } from './remote.js?v=0413w';
+import { VERSIONS, CURRENT_VERSION } from './changelog.js?v=0413w';
 
 /* ============ التخزين ============ */
 const KEY = 'aql.v1';
@@ -735,7 +735,54 @@ async function sendMessage(text) {
     addMessageNode('user', text, ts1);
     save();
     const target = linkMatch[1];
-    scanMessageNode(target, 'url', 'خدمات الفحص على نفس اللينك:', scanUrl(target, { sites: SITES }));
+    const local = scanUrl(target, { sites: SITES });
+    const node = scanMessageNode(target, 'url', 'خدمات الفحص اليدوية على نفس اللينك:', local);
+    const body = node.querySelector('.msg-body');
+    const live = document.createElement('p');
+    live.className = 'hint';
+    live.textContent = 'بفحص اللينك على محرك الفحص بتاعنا…';
+    body.insertBefore(live, body.firstChild);
+    scanViaWorker(target).then(async r => {
+      if (!r.ok) {
+        live.className = 'hint bad';
+        live.textContent = 'محرك الفحص مش راد (' + r.error + ') — الحكم اللي فوق محلي بس، والنتيجة جزئية. الخدمات تحت بتقول الكلام النهائي.';
+        return;
+      }
+      const d = r.data || {};
+      const label = SCAN_LABEL[d.verdict] || ('حكم غير معروف: ' + d.verdict);
+      live.className = '';
+      live.innerHTML = '<strong>' + escapeHtml(label) + '</strong> · درجة ' + (d.score || 0) + ' من ١٠٠';
+      const ul = document.createElement('ul');
+      ul.style.cssText = 'margin:6px 0 8px;padding-inline-start:18px;font-size:.82rem;line-height:1.8;color:var(--txt-2)';
+      for (const why of (d.reasons || [])) {
+        const li = document.createElement('li');
+        li.textContent = why.detail + (why.weight ? ' (وزن ' + why.weight + ')' : '');
+        ul.appendChild(li);
+      }
+      if (!(d.reasons || []).length) {
+        const li = document.createElement('li');
+        li.textContent = 'المحرك ملقاش أسباب خطر في شكل اللينك.';
+        ul.appendChild(li);
+      }
+      live.after(ul);
+      scrollBottom();
+      // شرح الموديل بالأسباب الحقيقية اللي رجعت من المحرك
+      const reasonsText = (d.reasons || []).map(x => '- ' + x.detail).join('\n') || '- مفيش أسباب';
+      const entry = findEntry(catalog, state.settings.activeModelId) || defaultEntry(catalog, SHARED_MODEL);
+      const ask = await askWith(entry, [
+        { role: 'system', content: 'انت بتشرح نتيجة فحص لينك لمستخدم عادي بالمصري. ابدأ بالحكم في سطر، وبعدين أسباب الخطر اللي اتبعتتلك بالظبط، وبعدين نصيحة عملية قصيرة. ممنوع تخترع سبب مش في القايمة، وممنوع تقول إن اللينك آمن لو الحكم مش كده.' },
+        { role: 'user', content: 'اللينك: ' + target + '\nالحكم من المحرك: ' + label + '\nالأسباب:\n' + reasonsText }
+      ], 500);
+      const expl = document.createElement('div');
+      expl.style.marginTop = '8px';
+      if (ask.error) expl.textContent = 'الشرح مش متاح دلوقتي: ' + ask.error;
+      else expl.innerHTML = mdToHtml(ask.text || '');
+      ul.after(expl);
+      scrollBottom();
+    }).catch(e => {
+      live.className = 'hint bad';
+      live.textContent = 'الفحص وقع (' + ((e && e.message) || e) + ') — النتيجة جزئية، والخدمات تحت للتحقق.';
+    });
     return;
   }
   if (/(افحص|فحص|سكان|scan)\s+(ملف|صوره|صورة|image|file)/i.test(text)) {
@@ -1668,6 +1715,34 @@ function scanMessageNode(subject, kind, noteText, scan) {
   body.appendChild(hint);
   scrollBottom();
   return node;
+}
+
+/* ============ فحص اللينك على البروكسي ============ */
+const SCAN_LABEL = {
+  malicious: 'خطر عالي — متفتحوش',
+  suspicious: 'مشبوه — خد حذرك',
+  low_risk: 'مخاطرة منخفضة',
+  unknown: 'مش واضح',
+  invalid: 'اللينك مش صالح'
+};
+
+async function scanViaWorker(target) {
+  const base = String(SHARED_PROXY_URL || '').replace(/\/+$/, '');
+  if (!base) return { ok: false, error: 'البروكسي مش متظبط' };
+  const origin = new URL(base).origin;
+  const proof = await proofFor(base);
+  const res = await fetch(origin + '/v1/scan/url', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...(proof ? { 'X-Aql-Proof': proof } : {}) },
+    body: JSON.stringify({ url: target })
+  });
+  if (!res.ok) {
+    let msg = 'الفحص رجع ' + res.status;
+    try { const j = await res.json(); if (j && j.error && j.error.message) msg = j.error.message; } catch (e) {}
+    return { ok: false, error: msg };
+  }
+  const j = await res.json();
+  return { ok: true, data: j };
 }
 
 /* ============ فتح موقع جوه المحادثة ============ */
