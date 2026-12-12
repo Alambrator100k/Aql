@@ -1,35 +1,35 @@
-import { MODELS, LocalEngine, RemoteEngine } from './engines.js?v=0413n';
-import { createSkills } from './skills.js?v=0413n';
-import { detectSkill, fallbackReply } from './router.js?v=0413n';
+import { MODELS, LocalEngine, RemoteEngine } from './engines.js?v=0413p';
+import { createSkills } from './skills.js?v=0413p';
+import { detectSkill, fallbackReply } from './router.js?v=0413p';
 import {
   KEY_PROVIDERS, provider as keyProvider, maskKey, validateEntry, makeEntry,
   upsertKey, removeKey, keysByScope, activeKey, describeActive, engineConfigFromKey, testKey, resolveEngine, modelsFor
-} from './keys.js?v=0413n';
-import { SHARED_PROXY_URL, SHARED_MODEL } from './config.js?v=0413n';
-import { buildCatalog, findEntry, defaultEntry, enginePlan, canAnswer } from './catalog.js?v=0413n';
-import { PROMPTS, PROMPT_CATEGORIES, searchPrompts } from './prompts.js?v=0413n';
-import { imageRequestBody, imageError, fileNameFor, imageIntent, IMAGE_MODELS, IMAGE_SIZES, sizeOf } from './images.js?v=0413n';
-import { proofFor } from './proof.js?v=0413n';
+} from './keys.js?v=0413p';
+import { SHARED_PROXY_URL, SHARED_MODEL, SITES } from './config.js?v=0413p';
+import { buildCatalog, findEntry, defaultEntry, enginePlan, canAnswer } from './catalog.js?v=0413p';
+import { PROMPTS, PROMPT_CATEGORIES, searchPrompts } from './prompts.js?v=0413p';
+import { imageRequestBody, imageError, fileNameFor, imageIntent, IMAGE_MODELS, IMAGE_SIZES, sizeOf } from './images.js?v=0413p';
+import { proofFor } from './proof.js?v=0413p';
 // المكتبة اختيارية في التحميل: لو الملف مش منشور، الصفحة كلها تفضل شغالة.
-const libMod = await import('./library.js?v=0413n').catch(() => null);
+const libMod = await import('./library.js?v=0413p').catch(() => null);
 const loadLibrary = libMod ? libMod.loadLibrary : async () => ({ skills: [], animations: [], prompts: [], ok: false, errors: ['library-unavailable'] });
 const buildIndex = libMod ? libMod.buildIndex : () => [];
 const libSearch = libMod ? libMod.search : () => [];
 const kindLabel = libMod ? libMod.kindLabel : () => '';
 const codeItem = libMod ? libMod.codeItem : () => null;
 const itemLink = libMod ? libMod.itemLink : () => '';
-import { buildChain, nextCandidate, shouldRetry, failureLine } from './fallback.js?v=0413n';
-import { crewReviewPrompt, pickReviewer, crewSummary, crewHeadline } from './crew.js?v=0413n';
+import { buildChain, nextCandidate, shouldRetry, failureLine } from './fallback.js?v=0413p';
+import { crewReviewPrompt, pickReviewer, crewSummary, crewHeadline } from './crew.js?v=0413p';
 // ملف الفريق بيتحمّل بشكل اختياري: لو مش منشور، الصفحة كلها تفضل شغالة عادي.
-const teamMod = await import('./team.js?v=0413n').catch(() => null);
+const teamMod = await import('./team.js?v=0413p').catch(() => null);
 const TEAM_STEPS = teamMod ? teamMod.TEAM_STEPS : [];
 const unlockTeamApi = teamMod ? teamMod.unlockTeam : async () => ({ ok: false });
 const pickThree = teamMod ? teamMod.pickThree : () => [];
 const draftMessages = teamMod ? teamMod.draftMessages : () => [];
 const critiqueMessages = teamMod ? teamMod.critiqueMessages : () => [];
 const reviewMessages = teamMod ? teamMod.reviewMessages : () => [];
-import { isConfigured, applyProvider } from './remote.js?v=0413n';
-import { VERSIONS, CURRENT_VERSION } from './changelog.js?v=0413n';
+import { isConfigured, applyProvider } from './remote.js?v=0413p';
+import { VERSIONS, CURRENT_VERSION } from './changelog.js?v=0413p';
 
 /* ============ التخزين ============ */
 const KEY = 'aql.v1';
@@ -451,6 +451,22 @@ function paintLibrary(query) {
 }
 
 /* ============ بناء الرسائل ============ */
+function siteLines() {
+  return (SITES || []).map(x => '- ' + x.name + ': ' + x.desc + ' — ' + x.url).join('\n');
+}
+
+function findSite(text) {
+  const t = String(text || '').toLowerCase();
+  let best = null;
+  for (const x of SITES || []) {
+    const keys = [x.name, ...(x.tags || []), x.id].map(k => String(k).toLowerCase());
+    if (keys.some(k => k && t.includes(k))) {
+      best = best || x;
+    }
+  }
+  return best;
+}
+
 function systemPrompt() {
   const lenLine = state.settings.len === 'long'
     ? 'فصّل لما الموضوع يستاهل، بخطوات مرتبة وأمثلة.'
@@ -475,6 +491,9 @@ ${tools}
 
 ${mem ? 'اللي بتعرفه عن أيمن:\n' + mem : ''}
 ${notes ? '\nملاحظاته المحفوظة:\n' + notes : ''}
+
+مواقع أيمن (اتأكدنا إنها شغالة، اذكر اسمها ولينكها بالظبط لما تتسأل عنها، ومتخترعش موقع تاني):
+${siteLines()}
 
 تاريخ النهاردة: ${new Date().toLocaleDateString('ar-EG', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}.`;
 }
@@ -677,6 +696,16 @@ function deterministic(message) {
 }
 
 async function sendMessage(text) {
+  const site = findSite(text);
+  if (site && /(افتح|فتح|وريني|شوفلي|open)/i.test(text)) {
+    const c0 = currentChat();
+    const ts0 = Date.now();
+    c0.messages.push({ role: 'user', content: text, ts: ts0 });
+    addMessageNode('user', text, ts0);
+    save();
+    openSiteFrame(site);
+    return;
+  }
   const imgPrompt = imageIntent(text);
   if (imgPrompt) {
     const c = currentChat();
@@ -1519,6 +1548,35 @@ $('#btnRunCompare').addEventListener('click', async () => {
 
 if ($('#btnTeamUnlock')) $('#btnTeamUnlock').addEventListener('click', unlockTeam);
 if ($('#teamPass')) $('#teamPass').addEventListener('keydown', ev => { if (ev.key === 'Enter') unlockTeam(); });
+
+/* ============ فتح موقع جوه المحادثة ============ */
+function openSiteFrame(site) {
+  const dlg = document.querySelector('#dlgSite');
+  if (!dlg || !site) return;
+  const frame = document.querySelector('#siteFrame');
+  const title = document.querySelector('#siteTitle');
+  const link = document.querySelector('#siteOpenNew');
+  const note = document.querySelector('#siteNote');
+  if (title) title.textContent = site.name;
+  if (note) note.textContent = site.desc || '';
+  if (link) { link.href = site.url; link.textContent = 'افتحه في تاب كامل'; }
+  if (frame) frame.src = site.url;
+  dlg.showModal();
+  const node = addMessageNode('bot', 'فتحت «' + site.name + '» جوه المحادثة: ' + site.url, Date.now());
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'btn btn-ghost';
+  btn.textContent = 'افتح الموقع';
+  btn.addEventListener('click', () => openSiteFrame(site));
+  node.querySelector('.msg-body').appendChild(btn);
+  scrollBottom();
+}
+
+if (document.querySelector('#btnSiteClose')) document.querySelector('#btnSiteClose').addEventListener('click', () => {
+  const f = document.querySelector('#siteFrame');
+  if (f) f.src = 'about:blank';
+  document.querySelector('#dlgSite').close();
+});
 
 /* ============ توليد الصور ============ */
 let lastImage = null;
