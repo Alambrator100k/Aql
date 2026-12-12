@@ -278,6 +278,181 @@ async function handleUnlock(request, env, cors) {
   return json({ ok: timingSafeEqual(digest, expected) }, 200, cors);
 }
 
+
+// ---- فحص بلا مفاتيح: مصادر مفتوحة + قواعد واضحة، وكل رد بيقول مصدره ----
+// مفيش مزوّد مدفوع ولا مفتاح هنا: OpenPhish feed، قوايم abuse.ch المفتوحة، وRDAP لعمر الدومين.
+const BRANDS = ['google','facebook','paypal','microsoft','apple','amazon','whatsapp','instagram','netflix','linkedin','twitter','youtube','telegram','tiktok','binance','coinbase','vodafone','etisalat','instapay','fawry','nbe','banquemisr','stripe','dropbox','outlook','office365','icloud','steam','dhl','aramex'];
+const SUSPICIOUS_TLDS = ['.zip','.mov','.top','.xyz','.tk','.ml','.ga','.cf','.gq','.work','.click','.link','.country','.kim','.loan','.download','.review','.stream','.gdn','.icu','.cam','.rest','.cyou','.monster','.quest','.buzz','.bar','.beauty'];
+const SHORTENERS = ['bit.ly','tinyurl.com','t.co','goo.gl','ow.ly','is.gd','buff.ly','cutt.ly','rb.gy','shorturl.at','tiny.cc','bit.do','s.id'];
+const FEED_CACHE = new Map();  // url -> {at, lines:Set} في ذاكرة الـisolate بس
+
+async function fetchText(url, ms = 6000) {
+  const ctl = new AbortController();
+  const t = setTimeout(() => ctl.abort(), ms);
+  try {
+    const res = await fetch(url, { signal: ctl.signal, headers: { 'User-Agent': 'aql-proxy/1.0 (+scan)' } });
+    if (!res.ok) return { ok: false, status: res.status, text: '' };
+    const text = await res.text();
+    return { ok: true, status: res.status, text };
+  } catch (e) {
+    return { ok: false, status: 0, text: '', error: String((e && e.name) || e) };
+  } finally {
+    clearTimeout(t);
+  }
+}
+
+async function feedSet(url, ttlMs) {
+  const hit = FEED_CACHE.get(url);
+  const now = Date.now();
+  if (hit && now - hit.at < ttlMs) return { ok: true, cached: true, lines: hit.lines };
+  const r = await fetchText(url);
+  if (!r.ok) return { ok: false, cached: false, lines: new Set(), status: r.status, error: r.error };
+  const lines = new Set(r.text.split('\n').map(x => x.trim()).filter(x => x && !x.startsWith('#')));
+  FEED_CACHE.set(url, { at: now, lines });
+  return { ok: true, cached: false, lines };
+}
+
+function levenshtein(a, b) {
+  if (a === b) return 0;
+  const m = a.length, n = b.length;
+  if (!m) return n;
+  if (!n) return m;
+  let prev = new Array(n + 1);
+  let cur = new Array(n + 1);
+  for (let j = 0; j <= n; j++) prev[j] = j;
+  for (let i = 1; i <= m; i++) {
+    cur[0] = i;
+    for (let j = 1; j <= n; j++) {
+      cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    }
+    const tmp = prev; prev = cur; cur = tmp;
+  }
+  return prev[n];
+}
+
+async function rdapAgeDays(domain) {
+  const r = await fetchText('https://rdap.org/domain/' + encodeURIComponent(domain), 6000);
+  if (!r.ok) return { ok: false, status: r.status, error: r.error || 'http ' + r.status };
+  let j;
+  try { j = JSON.parse(r.text); } catch (e) { return { ok: false, error: 'bad json' }; }
+  const events = Array.isArray(j.events) ? j.events : [];
+  const reg = events.find(e => /registration/i.test(String(e.eventAction || '')));
+  if (!reg || !reg.eventDate) return { ok: false, error: 'no registration event' };
+  const days = Math.floor((Date.now() - Date.parse(reg.eventDate)) / 86400000);
+  return { ok: true, days, registered: reg.eventDate, registrar: (Array.isArray(j.entities) ? '' : '') };
+}
+
+export async function scanUrl(rawUrl) {
+  const out = { url: rawUrl, verdict: 'unknown', score: 0, reasons: [], sources: {} };
+  let u;
+  try { u = new URL(rawUrl); } catch (e) {
+    out.reasons.push({ id: 'invalid_url', weight: 0, detail: 'الرابط مش صالح' });
+    out.verdict = 'invalid';
+    return out;
+  }
+  if (!/^https?:$/.test(u.protocol)) {
+    out.reasons.push({ id: 'bad_scheme', weight: 30, detail: 'المخطط مش http/https: ' + u.protocol });
+  }
+  const host = u.hostname.toLowerCase();
+  const labels = host.split('.');
+  const domain = labels.slice(-2).join('.');
+  const add = (id, weight, detail) => { out.reasons.push({ id, weight, detail }); out.score += weight; };
+
+  // 1) IP حرفي
+  if (/^\d{1,3}(\.\d{1,3}){3}$/.test(host) || host.startsWith('[')) {
+    add('ip_literal_host', 30, 'المضيف عنوان IP مش اسم دومين');
+  }
+  // 2) punycode / حروف مختلطة
+  if (host.includes('xn--')) add('punycode_host', 35, 'الدومين مكتوب بترميز punycode (حروف مش لاتينية متخفية)');
+  // 3) علامات @ أو بورت غريب
+  if (u.username || u.password) add('credentials_in_url', 40, 'الرابط فيه اسم مستخدم/باسورد جواه');
+  if (u.port && !['', '80', '443'].includes(u.port)) add('odd_port', 20, 'بورت غير معتاد: ' + u.port);
+  // 4) دومين فرعي كتير
+  if (labels.length >= 5) add('many_subdomains', 15, 'عدد أجزاء المضيف ' + labels.length);
+  // 5) TLD مشبوه
+  const tld = '.' + labels[labels.length - 1];
+  if (SUSPICIOUS_TLDS.includes(tld)) add('suspicious_tld', 25, 'امتداد مشبوه: ' + tld);
+  // 6) اختصار روابط
+  if (SHORTENERS.includes(domain)) add('url_shortener', 10, 'خدمة اختصار روابط تخفي الوجهة: ' + domain);
+  // 7) تشابه مع براندات (typosquat)
+  const nameOnly = labels[labels.length - 2] || '';
+  // الحروف اللي بتتشاف كأرقام: paypa1 -> paypal
+  const deleet = (x) => x.replace(/1/g, 'l').replace(/0/g, 'o').replace(/3/g, 'e').replace(/5/g, 's').replace(/\$/g, 's').replace(/@/g, 'a');
+  const tokens = nameOnly.split(/[-_.]+/).filter(Boolean);
+  let brandHit = '';
+  for (const b of BRANDS) {
+    if (nameOnly === b) { brandHit = ''; break; }
+    for (const tok of tokens) {
+      const norm = deleet(tok);
+      if (norm === b) { brandHit = b + '|exact_token'; break; }
+      if (norm.length >= 4) {
+        const d = levenshtein(norm, b);
+        if (d > 0 && d <= 2 && Math.abs(norm.length - b.length) <= 2) { brandHit = b + '|typo'; break; }
+      }
+      if (norm.length > b.length + 1 && norm.includes(b)) { brandHit = b + '|contains'; break; }
+    }
+    if (brandHit) break;
+  }
+  if (brandHit) {
+    const parts = brandHit.split('|');
+    add('brand_impersonation', parts[1] === 'exact_token' ? 30 : 35, 'الدومين ' + domain + ' بيستخدم اسم ' + parts[0] + ' (' + parts[1] + ')');
+  }
+  // 8) مسار طويل عشوائي
+  const path = u.pathname + u.search;
+  if (path.length > 60 && /[A-Za-z0-9]{20,}/.test(path)) add('long_random_path', 10, 'مسار طويل عشوائي (' + path.length + ' حرف)');
+
+  // 9) قايمة OpenPhish الحية
+  const feed = await feedSet('https://openphish.com/feed.txt', 10 * 60 * 1000);
+  if (feed.ok) {
+    const normalized = (rawUrl || '').trim();
+    const hit = feed.lines.has(normalized) || feed.lines.has(normalized.replace(/\/$/, '')) ||
+      [...feed.lines].some(x => x === normalized || x.replace(/\/$/, '') === normalized.replace(/\/$/, ''));
+    out.sources.openphish = { ok: true, entries: feed.lines.size, cached: feed.cached, hit };
+    if (hit) add('feed_hit_openphish', 60, 'الرابط موجود في قايمة OpenPhish الحية');
+  } else {
+    out.sources.openphish = { ok: false, error: feed.error || ('http ' + feed.status) };
+  }
+
+  // 10) عمر الدومين من RDAP
+  if (!/^\d{1,3}(\.\d{1,3}){3}$/.test(host) && labels.length >= 2) {
+    const age = await rdapAgeDays(domain);
+    if (age.ok) {
+      out.sources.rdap = { ok: true, domain, ageDays: age.days, registered: age.registered };
+      if (age.days <= 30) add('new_domain', 40, 'الدومين متسجل من ' + age.days + ' يوم بس');
+      else if (age.days <= 90) add('young_domain', 15, 'الدومين عمره ' + age.days + ' يوم');
+    } else {
+      out.sources.rdap = { ok: false, domain, error: age.error || 'unavailable' };
+    }
+  }
+
+  out.score = Math.min(100, out.score);
+  out.verdict = out.score >= 60 ? 'malicious' : out.score >= 25 ? 'suspicious' : 'low_risk';
+  out.note = 'النتيجة من قواعد مفتوحة (مصادر مفتوحة وRDAP) مش من محرك تجاري؛ اقرا الأسباب بنفسك.';
+  return out;
+}
+
+export async function scanHash(rawHash) {
+  const hash = String(rawHash || '').trim().toLowerCase();
+  const out = { hash, verdict: 'unknown', score: 0, reasons: [], sources: {} };
+  if (!/^[a-f0-9]{32}$|^[a-f0-9]{40}$|^[a-f0-9]{64}$/.test(hash)) {
+    out.verdict = 'invalid';
+    out.reasons.push({ id: 'bad_hash', weight: 0, detail: 'مش MD5/SHA1/SHA256 صالح' });
+    return out;
+  }
+  const feed = await feedSet('https://bazaar.abuse.ch/export/txt/sha256/recent/', 30 * 60 * 1000);
+  if (feed.ok) {
+    const hit = feed.lines.has(hash);
+    out.sources.malwarebazaar_recent = { ok: true, entries: feed.lines.size, cached: feed.cached, hit };
+    if (hit) { out.reasons.push({ id: 'hash_feed_hit', weight: 80, detail: 'الهاش موجود في قايمة MalwareBazaar الحديثة' }); out.score = 80; }
+  } else {
+    out.sources.malwarebazaar_recent = { ok: false, error: feed.error || ('http ' + feed.status) };
+  }
+  if (out.score === 0) out.reasons.push({ id: 'no_feed_hit', weight: 0, detail: 'مش موجود في القايمة الحديثة (ده مش دليل إنه نضيف)' });
+  out.verdict = out.score >= 60 ? 'malicious' : 'unknown';
+  out.note = 'غياب الهاش من القايمة الحديثة مش معناه إنه نضيف؛ القايمة بتغطي آخر فترة بس.';
+  return out;
+}
+
 // ---- عدادات ساخنة في ذاكرة الـisolate، والسكب على KV كل شوية ----
 // الخطة المجانية من KV: 100,000 قراءة و1,000 كتابة في اليوم (و1,000 مسح).
 // لو كتبنا على KV مع كل طلب، السعة الحقيقية تبقى ~200 طلب في اليوم مهما كتبنا في wrangler.toml.
@@ -428,8 +603,9 @@ export default {
       return handleUnlock(request, env, cors);
     }
 
-    if (request.method !== 'POST' || (!isChat && !isImage)) {
-      return json({ error: { message: 'استخدم POST على /v1/chat/completions أو /v1/images' } }, 404, cors);
+    const isScan = url.pathname.startsWith('/v1/scan/') || url.pathname.startsWith('/scan/');
+    if (request.method !== 'POST' || (!isChat && !isImage && !isScan)) {
+      return json({ error: { message: 'استخدم POST على /v1/chat/completions أو /v1/images أو /v1/scan/url أو /v1/scan/hash' } }, 404, cors);
     }
 
     // CORS طبقة واحدة بس، مش التحقق الأساسي
@@ -468,6 +644,15 @@ export default {
     let body;
     try { body = JSON.parse(text); } catch (e) {
       return json({ error: { message: 'JSON غلط' } }, 400, cors);
+    }
+
+    if (url.pathname === '/v1/scan/url' || url.pathname === '/scan/url') {
+      const r = await scanUrl(String(body.url || ''));
+      return json(r, 200, { ...cors, 'X-Aql-Kv': kvHeader(st) });
+    }
+    if (url.pathname === '/v1/scan/hash' || url.pathname === '/scan/hash') {
+      const r = await scanHash(String(body.hash || ''));
+      return json(r, 200, { ...cors, 'X-Aql-Kv': kvHeader(st) });
     }
 
     if (isImage) return handleImage(env, body, cors, st);
