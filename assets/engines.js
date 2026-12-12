@@ -90,7 +90,8 @@ export class RemoteEngine {
     this.abort = null;
   }
 
-  get ready() { return !!(this.base && this.key && this.model); }
+  // البروكسي المشترك بيشتغل من غير مفتاح في الصفحة، فالمفتاح اختياري — العنوان والموديل هما الأساس.
+  get ready() { return !!(this.base && this.model); }
 
   async *stream(messages, opts = {}) {
     if (!this.ready) throw new Error('كمّل بيانات السيرفر في الإعدادات (العنوان، المفتاح، الموديل).');
