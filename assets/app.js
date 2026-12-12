@@ -608,6 +608,7 @@ function buildMessages(chat, extra = []) {
   const msgs = [{ role: 'system', content: systemPrompt(chat) }];
   const recent = chat.messages.filter(m => m.role === 'user' || m.role === 'assistant').slice(-12);
   for (const m of recent) {
+    if (m.role === 'assistant' && /^فحص الصورة: (?:النتيجة مش حاسمة|الموديل بيرجّح)/.test(m.content)) continue;
     msgs.push({ role: m.role, content: m.clean || m.content });
   }
   return msgs.concat(extra);
@@ -644,7 +645,9 @@ function renderThread() {
   const msgs = chat ? chat.messages : [];
   el.hero.style.display = msgs.length ? 'none' : '';
   for (const m of msgs) {
-    const node = addMessageNode(m.role === 'user' ? 'user' : 'bot', m.content, m.ts, false);
+    const oldScan = m.role === 'assistant' && /^فحص الصورة: (?:النتيجة مش حاسمة|الموديل بيرجّح)/.test(m.content);
+    const text = oldScan ? 'نتيجة الفحص القديم اتشالت لأن أداة تحديد مصدر الصورة مش موثوقة.' : m.content;
+    const node = addMessageNode(m.role === 'user' ? 'user' : 'bot', text, m.ts, false);
     const bodyEl = node.querySelector('.msg-body');
     if (m.note) bodyEl.insertBefore(noteEl(m.note), bodyEl.firstChild);
     for (const tool of m.tools || (m.tool ? [m.tool] : [])) bodyEl.appendChild(toolCardEl(tool));
@@ -912,7 +915,11 @@ async function sendMessage(text) {
     c.messages.push({ role: 'user', content: text, ts });
     addMessageNode('user', text, ts);
     save();
-    openLocalImageCheck(c);
+    const reply = 'وقّفت أداة تحديد إذا كانت الصورة مولّدة بالذكاء الاصطناعي. في الاختبار صنّفت ٤ من ٧ صور فوتوغرافية حقيقية على إنها مولّدة، فمش هديك حكم مش موثوق عن مصدر الصورة.';
+    const done = Date.now();
+    c.messages.push({role:'assistant',content:reply,ts:done});
+    addMessageNode('bot',reply,done);
+    save(); scrollBottom();
     return;
   }
   if (/(افحص|فحص|سكان|scan)\s+(ملف|file)/i.test(text)) {
@@ -1995,138 +2002,6 @@ if (document.querySelector('#btnSiteClose')) document.querySelector('#btnSiteClo
 
 /* ============ توليد الصور ============ */
 let lastImage = null;
-
-/* ============ فحص مصدر الصورة على الجهاز ============ */
-const IMAGE_CHECK_MODEL = 'onnx-community/ai-image-detect-distilled-ONNX';
-const IMAGE_CHECK_SOURCE = 'https://huggingface.co/onnx-community/ai-image-detect-distilled-ONNX/tree/7f067e23521eeb6d6525221af82c613fb746aaff';
-const IMAGE_CHECK_BASE = 'https://unpkg.com/@huggingface/transformers@3.8.1/dist/';
-const IMAGE_CHECK_CACHE = 'aql-image-runtime-v1';
-let imageCheckPipeline;
-
-async function cacheImageRuntime(name, cache, progress) {
-  const url = IMAGE_CHECK_BASE + name;
-  const hit = await cache?.match(url);
-  if (hit) return hit.blob();
-  const response = await fetch(url, { signal: AbortSignal.timeout(90000) });
-  if (!response.ok) throw new Error('runtime-' + response.status);
-  if (!response.body || !cache) return response.blob();
-  const total = Number(response.headers.get('Content-Length'));
-  const reader = response.body.getReader();
-  const parts = [];
-  let received = 0;
-  for (;;) {
-    const {value, done} = await reader.read();
-    if (done) break;
-    parts.push(value);
-    received += value.byteLength;
-    if (total > 0) progress('بحمّل محرّك الفحص: ' + Math.min(100, Math.round(100 * received / total)) + '٪');
-  }
-  const blob = new Blob(parts, {type: response.headers.get('Content-Type') || 'application/octet-stream'});
-  await cache.put(url, new Response(blob)).catch(() => {});
-  return blob;
-}
-
-async function loadImageCheck(progress) {
-  if (imageCheckPipeline) return imageCheckPipeline;
-  imageCheckPipeline = (async () => {
-    const cache = await globalThis.caches?.open(IMAGE_CHECK_CACHE).catch(() => null);
-    const names = ['transformers.min.js', 'ort-wasm-simd-threaded.jsep.mjs', 'ort-wasm-simd-threaded.jsep.wasm'];
-    const moduleUrl = async name => URL.createObjectURL(new Blob([await cacheImageRuntime(name, cache, progress)], {type:'text/javascript'}));
-    const runtime = await moduleUrl(names[0]);
-    let glue, wasm;
-    try {
-      const {pipeline, env, RawImage} = await import(runtime);
-      wasm = URL.createObjectURL(new Blob([await cacheImageRuntime(names[2], cache, progress)], {type:'application/wasm'}));
-      const source = await (await cacheImageRuntime(names[1], cache, progress)).text();
-      // Emscripten cannot resolve a relative WASM path against a blob URL.
-      const locator = 'new URL("ort-wasm-simd-threaded.jsep.wasm",import.meta.url)';
-      if (!source.includes(locator)) throw new Error('runtime-version');
-      glue = URL.createObjectURL(new Blob([source.replace(locator, 'new URL(' + JSON.stringify(wasm) + ')')], {type:'text/javascript'}));
-      env.allowLocalModels = false;
-      env.useBrowserCache = !!cache;
-      env.backends.onnx.wasm.numThreads = 1;
-      env.backends.onnx.wasm.wasmPaths = {mjs: glue, wasm};
-      progress('بجهّز موديل فحص الصور…');
-      const classify = await pipeline('image-classification', IMAGE_CHECK_MODEL, {
-        revision: new URL(IMAGE_CHECK_SOURCE).pathname.split('/').pop(), device:'wasm', dtype:'q8',
-        progress_callback(p) {
-          if (p.status === 'progress' && Number.isFinite(p.progress)) progress('بحمّل موديل فحص الصور: ' + Math.min(100, Math.round(p.progress)) + '٪');
-        }
-      });
-      return {classify, RawImage};
-    } finally {
-      URL.revokeObjectURL(runtime);
-      if (glue) URL.revokeObjectURL(glue);
-      if (wasm) URL.revokeObjectURL(wasm);
-    }
-  })().catch(error => { imageCheckPipeline = null; throw error; });
-  return imageCheckPipeline;
-}
-
-function imageCheckVerdict(results) {
-  const top = results?.[0];
-  if (!top || !['real','fake'].includes(top.label) || !Number.isFinite(top.score)) throw new Error('bad-result');
-  const leaning = top.label === 'fake' ? 'صورة مولّدة بالذكاء الاصطناعي' : 'صورة حقيقية';
-  const pct = (top.score * 100).toLocaleString('ar-EG', { maximumFractionDigits: 1 });
-  const strength = top.score >= .85 ? 'عالية' : top.score >= .65 ? 'متوسطة' : 'ضعيفة';
-  return (top.score < .65 ? 'النتيجة مش حاسمة. الموديل بيميل إنها ' : 'الموديل بيرجّح إنها ') + leaning +
-    '، بثقة ' + strength + ' (' + pct + '٪). دي درجة ترجيح الموديل، مش دليل على مصدر الصورة.';
-}
-
-function openLocalImageCheck(chat) {
-  const panel = addMessageNode('bot', 'فحص صورة على جهازك. الصورة مش هتترفع لأي مكان.', Date.now());
-  const body = panel.querySelector('.msg-body');
-  const input = document.createElement('input');
-  input.type = 'file';
-  input.accept = 'image/jpeg,image/png,image/webp';
-  input.hidden = true;
-  const pick = document.createElement('button');
-  pick.type = 'button';
-  pick.className = 'chipbtn';
-  pick.textContent = 'اختار صورة للفحص';
-  pick.addEventListener('click', () => input.click());
-  const status = document.createElement('p');
-  status.className = 'hint';
-  status.setAttribute('role','status');
-  status.textContent = 'أول فحص بيحمّل الموديل والمحرّك (حوالي ٣٨ ميجابايت) ويحفظهم للمرات الجاية.';
-  body.append(input, pick, status);
-  input.addEventListener('change', async () => {
-    const file = input.files?.[0];
-    if (!file) return;
-    input.value = '';
-    if (!['image/jpeg','image/png','image/webp'].includes(file.type) || file.size > 20 * 1024 * 1024) {
-      status.textContent = 'اختار صورة JPG أو PNG أو WebP، حجمها لحد ٢٠ ميجابايت.';
-      return;
-    }
-    pick.disabled = true;
-    status.textContent = 'بجهّز الفحص…';
-    let scanner;
-    try {
-      scanner = await loadImageCheck(text => { status.textContent = text; });
-    } catch (e) {
-      status.textContent = navigator.onLine === false
-        ? 'مفيش نت، ومحرك الفحص مش متخزّن بالكامل على الجهاز. افتح النت مرة عشان تحمّله.'
-        : 'مقدرتش أحمّل محرك فحص الصور. اتأكد من النت أو جرّب متصفح تاني. مفيش نتيجة للصورة.';
-      pick.disabled = false;
-      return;
-    }
-    try {
-      status.textContent = 'بفحص الصورة على جهازك…';
-      const raw = await scanner.RawImage.fromBlob(file);
-      const answer = imageCheckVerdict(await scanner.classify(raw,{topk:2}));
-      status.textContent = answer;
-      const ts = Date.now();
-      chat.messages.push({role:'assistant',content:'فحص الصورة: ' + answer,ts});
-      save();
-    } catch (e) {
-      status.textContent = 'مقدرتش أقرأ الصورة أو أفحصها. جرّب صورة تانية. مفيش نتيجة للصورة.';
-    } finally {
-      pick.disabled = false;
-      scrollBottom();
-    }
-  });
-  scrollBottom();
-}
 
 /* ============ مرفقات الرؤية ============ */
 const VISION_MODELS = ['gemini/gemini-3.5-flash-lite'];
