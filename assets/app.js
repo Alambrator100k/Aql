@@ -1,18 +1,18 @@
-import { MODELS, LocalEngine, RemoteEngine } from './engines.js?v=0412d';
-import { createSkills } from './skills.js?v=0412d';
-import { detectSkill, fallbackReply } from './router.js?v=0412d';
+import { MODELS, LocalEngine, RemoteEngine } from './engines.js?v=0413a';
+import { createSkills } from './skills.js?v=0413a';
+import { detectSkill, fallbackReply } from './router.js?v=0413a';
 import {
   KEY_PROVIDERS, provider as keyProvider, maskKey, validateEntry, makeEntry,
   upsertKey, removeKey, keysByScope, activeKey, describeActive, engineConfigFromKey, testKey, resolveEngine, modelsFor
-} from './keys.js?v=0412d';
-import { SHARED_PROXY_URL, SHARED_MODEL } from './config.js?v=0412d';
-import { buildCatalog, findEntry, defaultEntry, enginePlan } from './catalog.js?v=0412e';
-import { PROMPTS, PROMPT_CATEGORIES, searchPrompts } from './prompts.js?v=0412e';
-import { buildImageUrl, imageError, fileNameFor, imageIntent, IMAGE_MODELS, IMAGE_SIZES, sizeOf } from './images.js?v=0412e';
-import { buildChain, nextCandidate, shouldRetry, failureLine } from './fallback.js?v=0412e';
-import { crewReviewPrompt, pickReviewer, crewSummary, crewHeadline } from './crew.js?v=0412e';
-import { isConfigured, applyProvider } from './remote.js?v=0412e';
-import { VERSIONS, CURRENT_VERSION } from './changelog.js?v=0412e';
+} from './keys.js?v=0413a';
+import { SHARED_PROXY_URL, SHARED_MODEL } from './config.js?v=0413a';
+import { buildCatalog, findEntry, defaultEntry, enginePlan } from './catalog.js?v=0413a';
+import { PROMPTS, PROMPT_CATEGORIES, searchPrompts } from './prompts.js?v=0413a';
+import { buildImageUrl, imageError, fileNameFor, imageIntent, IMAGE_MODELS, IMAGE_SIZES, sizeOf } from './images.js?v=0413a';
+import { buildChain, nextCandidate, shouldRetry, failureLine } from './fallback.js?v=0413a';
+import { crewReviewPrompt, pickReviewer, crewSummary, crewHeadline } from './crew.js?v=0413a';
+import { isConfigured, applyProvider } from './remote.js?v=0413a';
+import { VERSIONS, CURRENT_VERSION } from './changelog.js?v=0413a';
 
 /* ============ التخزين ============ */
 const KEY = 'aql.v1';
