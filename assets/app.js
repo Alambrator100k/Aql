@@ -21,7 +21,7 @@ const itemLink = libMod ? libMod.itemLink : () => '';
 import { buildChain, nextCandidate, shouldRetry, failureLine } from './fallback.js?v=0414a';
 import { crewHeadline } from './crew.js?v=0414a';
 // ملف الفريق بيتحمّل بشكل اختياري: لو مش منشور، الصفحة كلها تفضل شغالة عادي.
-const teamMod = await import('./team.js?v=0414g').catch(() => null);
+const teamMod = await import('./team.js?v=0414i').catch(() => null);
 const TEAM_STEPS = teamMod ? teamMod.TEAM_STEPS : [];
 const unlockTeamApi = teamMod ? teamMod.unlockTeam : async () => ({ ok: false });
 const pickTeam = teamMod ? teamMod.pickTeam : () => [];
@@ -29,7 +29,6 @@ const messagesForStage = teamMod ? teamMod.messagesForStage : () => [];
 const chooseJudge = teamMod ? teamMod.chooseJudge : () => ({});
 const unchangedPosition = teamMod ? teamMod.unchangedPosition : () => false;
 const verifiedProxyModels = teamMod ? teamMod.verifiedProxyModels : () => [];
-const OBSERVED_PROXY_MODELS = ['groq/openai/gpt-oss-20b', 'groq/openai/gpt-oss-120b', 'gemini/gemini-3.5-flash-lite', 'cohere/command-a-03-2025', 'cohere/command-r-plus-08-2024'];
 const PROVIDER_NAMES = {cf:'Cloudflare Workers AI',gemini:'Gemini', groq:'Groq', cohere:'Cohere', deepseek:'DeepSeek', openrouter:'OpenRouter', cerebras:'Cerebras', mistral:'Mistral'};
 import { isConfigured, applyProvider } from './remote.js?v=0414a';
 import { VERSIONS, CURRENT_VERSION } from './changelog.js?v=0414a';
@@ -298,15 +297,17 @@ async function loadProxyModels() {
     const res = await fetch(origin + '/health', { method: 'GET' });
     if (!res.ok) return [];
     const j = await res.json();
-    const verified = verifiedProxyModels(j, OBSERVED_PROXY_MODELS);
+    const verified = verifiedProxyModels(j);
+    proxyVisionModels = new Set(verified.filter(m=>m.vision).map(m=>m.id));
+    const ids=verified.map(m=>m.id);
     const upcoming = $('#modelAvailability');
     if (upcoming) {
-      const pending = Array.isArray(j.models) ? j.models.filter(m => !verified.includes(m)) : [];
+      const pending = Array.isArray(j.models) ? j.models.filter(m => !ids.includes(m)) : [];
       const deepseek = pending.some(m => typeof m === 'string' && m.toLowerCase().includes('deepseek'));
       upcoming.hidden = !pending.length;
       upcoming.textContent = deepseek ? 'DeepSeek وموديلات تانية قيد التحقق.' : 'في موديلات إضافية قيد التحقق.';
     }
-    return verified;
+    return ids;
   } catch (e) {
     return [];
   }
@@ -321,6 +322,8 @@ function refreshCatalog() {
   });
   renderModelPicker();
 }
+
+let proxyVisionModels = new Set();
 
 function providerGroup(entry) {
   if (entry.source === 'local') return 'محلي على جهازك';
@@ -342,7 +345,7 @@ function populateModelSelect(sel, entries) {
     }
     const o = document.createElement('option');
     o.value = entry.id;
-    o.textContent = entry.label;
+    o.textContent = entry.label + (entry.source==='proxy' && proxyVisionModels.has(entry.model) ? ' · بيفهم الصور' : '');
     groups.get(group).appendChild(o);
   }
 }
