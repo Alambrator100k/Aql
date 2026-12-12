@@ -15,6 +15,9 @@ export function detectSkill(text) {
   // ٢) الوقت والتاريخ
   if (/^(الوقت|الساعة|التاريخ|النهاردة|اليوم)(\s|$|\؟|\?)/.test(t) && t.length < 24) return { id: 'time', arg: '' };
 
+  // ٢.٥) العمر — قبل التواريخ عشان «عمري 2007-11-12» ميتحسبش فرق تواريخ
+  if (/(?:عمري|العمر|سنّي|سني)\s+\d{4}[-\/]/.test(t) || /^(?:عمري|العمر)\s*\d{4}[-\/]\d{1,2}[-\/]\d{1,2}/.test(t)) return { id: 'age', arg: t };
+
   // ٣) تواريخ — قبل الحاسبة عشان «2026-12-12» ميتحسبش طرح
   if (/\d{4}[-/]\d{1,2}[-/]\d{1,2}/.test(t) && /(to|\+|-|إلى|الى)/i.test(t)) return { id: 'dates', arg: t };
 
@@ -43,6 +46,22 @@ export function detectSkill(text) {
   // ٩) إحصاء نص
   const cnt = t.match(/^(?:عد|احسب)\s+(?:الكلمات|كلمات)\s*[:：]?\s*([\s\S]+)$/);
   if (cnt) return { id: 'text', arg: cnt[1] };
+
+  // ٩.٥) نسبة وخصم — قبل الحاسبة عشان «800 - 15%» ميتحسبش طرح
+  if (/^\d+(?:\.\d+)?\s*%\s*(?:من|of)\s*\d/i.test(t)) return { id: 'percent', arg: t };
+  if (/^\d+(?:\.\d+)?\s*[+\-]\s*\d+(?:\.\d+)?\s*%$/.test(t)) return { id: 'percent', arg: t };
+
+  // كتلة الجسم
+  if (/^(?:bmi|كتلة)\s+\d/i.test(t)) return { id: 'bmi', arg: t.replace(/^(?:bmi|كتلة)\s+/i, '') };
+
+  // تقسيم مبلغ
+  if (/^\d+(?:\.\d+)?\s*(?:على|بين)\s*\d+$/.test(t)) return { id: 'split', arg: t };
+
+  // اختيار عشوائي
+  if (/^(?:من\s*\d+\s*(?:ل|إلى|الى)[ـ\s]*\d+|اختار|اختر|random)/i.test(t)) return { id: 'random', arg: t };
+
+  // أرقام رومانية
+  if (/^[IVXLCDM]{2,}$/.test(t) || /^(?:روماني|roman)\s/i.test(t)) return { id: 'roman', arg: t };
 
   // ١٠) حاسبة خالصة
   if (MATH_ONLY.test(t) && /[\d٠-٩]/.test(t) && HAS_MATH_OP.test(t)) return { id: 'calc', arg: t };

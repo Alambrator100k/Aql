@@ -119,6 +119,10 @@ export function safeCalc(expr) {
   return st[0];
 }
 
+function round2(n) {
+  return Math.round(n * 100) / 100;
+}
+
 /* ---------- وحدات ---------- */
 const UNITS = {
   // الطول بالمتر
@@ -387,6 +391,134 @@ export function createSkills(ctx) {
         const count = o => Array.isArray(o) ? o.reduce((n, x) => n + count(x), 0) : (o && typeof o === 'object' ? Object.keys(o).reduce((n, k) => n + 1 + count(o[k]), 0) : 0);
         const pretty = JSON.stringify(obj, null, 2);
         return { ok: true, text: `صالح ✓ — ${count(obj)} مفتاح\n\n${pretty.slice(0, 1200)}${pretty.length > 1200 ? '\n…' : ''}` };
+      }
+    },
+    {
+      id: 'percent',
+      title: 'نسبة وخصم',
+      desc: 'نسبة من رقم، أو خصم/زيادة بنسبة. أمثلة: 20% من 1500 · 800 - 15% · 500 + 10%',
+      example: '800 - 15%',
+      run(arg) {
+        const t = normalizeDigits(typeof arg === 'string' ? arg : (arg.text || '')).trim();
+        let m = t.match(/^(\d+(?:\.\d+)?)\s*%\s*(?:من|of)\s*(\d+(?:\.\d+)?)$/i);
+        if (m) {
+          const pct = +m[1], base = +m[2];
+          return { ok: true, text: `${pct}% من ${base} = ${round2(base * pct / 100)}` };
+        }
+        m = t.match(/^(\d+(?:\.\d+)?)\s*([+\-])\s*(\d+(?:\.\d+)?)\s*%$/);
+        if (m) {
+          const base = +m[1], pct = +m[3], sign = m[2];
+          const delta = base * pct / 100;
+          const total = sign === '+' ? base + delta : base - delta;
+          return { ok: true, text: `${base} ${sign} ${pct}% = ${round2(total)} (الفرق ${round2(delta)})` };
+        }
+        throw new Error('اكتب بالشكل: 20% من 1500، أو 800 - 15%، أو 500 + 10%');
+      }
+    },
+    {
+      id: 'bmi',
+      title: 'كتلة الجسم BMI',
+      desc: 'الوزن بالكيلو والطول بالسنتيمتر. مثال: 80 180',
+      example: '80 180',
+      run(arg) {
+        const t = normalizeDigits(typeof arg === 'string' ? arg : (arg.text || ''));
+        const m = t.match(/(\d+(?:\.\d+)?)\D+(\d{2,3})/);
+        if (!m) throw new Error('اكتب الوزن والطول: 80 180');
+        const kg = +m[1], cm = +m[2];
+        if (kg < 25 || kg > 300) throw new Error('الوزن مش منطقي');
+        if (cm < 80 || cm > 250) throw new Error('الطول بالسنتيمتر (مثال 180)');
+        const h = cm / 100;
+        const bmi = kg / (h * h);
+        const cat = bmi < 18.5 ? 'نقص في الوزن' : bmi < 25 ? 'وزن طبيعي' : bmi < 30 ? 'زيادة' : 'سمنة';
+        return { ok: true, text: `BMI = ${round2(bmi)} — ${cat}` };
+      }
+    },
+    {
+      id: 'age',
+      title: 'العمر من تاريخ',
+      desc: 'العمر بالسنين والشهور والأيام من تاريخ الميلاد. مثال: 2007-11-12',
+      example: '2007-11-12',
+      run(arg) {
+        const t = normalizeDigits(typeof arg === 'string' ? arg : (arg.text || ''));
+        const m = t.match(/(\d{4})[-/](\d{1,2})[-/](\d{1,2})/);
+        if (!m) throw new Error('اكتب تاريخ الميلاد: 2007-11-12');
+        const b = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3]));
+        const now = new Date();
+        if (b > now) throw new Error('التاريخ في المستقبل');
+        let years = now.getUTCFullYear() - b.getUTCFullYear();
+        let months = now.getUTCMonth() - b.getUTCMonth();
+        let days = now.getUTCDate() - b.getUTCDate();
+        if (days < 0) { months -= 1; days += new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 0)).getUTCDate(); }
+        if (months < 0) { years -= 1; months += 12; }
+        const totalDays = Math.floor((now - b) / 86400000);
+        return { ok: true, text: `${years} سنة و${months} شهر و${days} يوم (${totalDays} يوم)` };
+      }
+    },
+    {
+      id: 'split',
+      title: 'تقسيم مبلغ',
+      desc: 'تقسيم فاتورة على عدد أشخاص. مثال: 1200 على 5',
+      example: '1200 على 5',
+      run(arg) {
+        const t = normalizeDigits(typeof arg === 'string' ? arg : (arg.text || ''));
+        const m = t.match(/(\d+(?:\.\d+)?)\D+(?:على|بين)\s*(\d+)/);
+        if (!m) throw new Error('اكتب بالشكل: 1200 على 5');
+        const total = +m[1], n = +m[2];
+        if (n < 1) throw new Error('عدد الأشخاص لازم يبقى ١ على الأقل');
+        const each = Math.floor((total / n) * 100) / 100;
+        const rem = round2(total - each * n);
+        return { ok: true, text: `كل واحد ${each}${rem ? ` (وفاضل ${rem})` : ''} — الإجمالي ${total} على ${n}` };
+      }
+    },
+    {
+      id: 'random',
+      title: 'اختيار عشوائي',
+      desc: 'رقم عشوائي بين رقمين، أو اختيار من قائمة. مثال: من 1 لـ 100 · اختار أ، ب، ج',
+      example: 'من 1 لـ 100',
+      run(arg) {
+        const t = normalizeDigits(typeof arg === 'string' ? arg : (arg.text || '')).trim();
+        const rnd = n => crypto.getRandomValues(new Uint32Array(1))[0] % n;
+        let m = t.match(/(?:من|بين)\s*(\d+)\s*(?:ل|إلى|الى|و)[ـ\s]*(\d+)/);
+        if (m) {
+          const a = +m[1], b = +m[2];
+          const lo = Math.min(a, b), hi = Math.max(a, b);
+          return { ok: true, text: `رقم عشوائي: ${lo + rnd(hi - lo + 1)}` };
+        }
+        m = t.match(/(?:اختار|اختر|random)\s*(?:من\s*)?([\s\S]+)/i);
+        if (m) {
+          const items = m[1].split(/[،,|\/]|\s+أو\s+/).map(x => x.trim()).filter(Boolean);
+          if (items.length < 2) throw new Error('اكتب عنصرين على الأقل مفصولين بفاصلة');
+          return { ok: true, text: `اختيار: ${items[rnd(items.length)]}` };
+        }
+        throw new Error('اكتب: من 1 لـ 100، أو اختار أ، ب، ج');
+      }
+    },
+    {
+      id: 'roman',
+      title: 'أرقام رومانية',
+      desc: 'تحويل بين الأرقام العربية والرومانية. مثال: 1987 أو MCMLXXXVII',
+      example: '1987',
+      run(arg) {
+        const raw = String(typeof arg === 'string' ? arg : (arg.text || '')).trim();
+        const t = raw.replace(/[٠-٩]/g, d => String(AR_DIGITS.indexOf(d))).replace(/[۰-۹]/g, d => String(AR_DIGITS_FA.indexOf(d))).toUpperCase();
+        const map = { I: 1, V: 5, X: 10, L: 50, C: 100, D: 500, M: 1000 };
+        if (/^\d+$/.test(t)) {
+          const n = parseInt(t, 10);
+          if (n < 1 || n > 3999) throw new Error('من ١ لـ ٣٩٩٩ بس');
+          const table = [[1000,'M'],[900,'CM'],[500,'D'],[400,'CD'],[100,'C'],[90,'XC'],[50,'L'],[40,'XL'],[10,'X'],[9,'IX'],[5,'V'],[4,'IV'],[1,'I']];
+          let out = '', rest = n;
+          for (const [v, sym] of table) { while (rest >= v) { out += sym; rest -= v; } }
+          return { ok: true, text: `${n} = ${out}` };
+        }
+        if (/^[IVXLCDM]+$/.test(t)) {
+          let total = 0;
+          for (let i = 0; i < t.length; i++) {
+            const cur = map[t[i]], next = map[t[i + 1]] || 0;
+            total += cur < next ? -cur : cur;
+          }
+          return { ok: true, text: `${t} = ${total}` };
+        }
+        throw new Error('اكتب رقم عربي (1987) أو روماني (MCMLXXXVII)');
       }
     },
     {
