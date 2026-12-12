@@ -1,35 +1,35 @@
-import { MODELS, LocalEngine, RemoteEngine } from './engines.js?v=0413s';
-import { createSkills } from './skills.js?v=0413s';
-import { detectSkill, fallbackReply } from './router.js?v=0413s';
+import { MODELS, LocalEngine, RemoteEngine } from './engines.js?v=0413t';
+import { createSkills } from './skills.js?v=0413t';
+import { detectSkill, fallbackReply } from './router.js?v=0413t';
 import {
   KEY_PROVIDERS, provider as keyProvider, maskKey, validateEntry, makeEntry,
   upsertKey, removeKey, keysByScope, activeKey, describeActive, engineConfigFromKey, testKey, resolveEngine, modelsFor
-} from './keys.js?v=0413s';
-import { SHARED_PROXY_URL, SHARED_MODEL, SITES, SCAN_SERVICES } from './config.js?v=0413s';
-import { buildCatalog, findEntry, defaultEntry, enginePlan, canAnswer } from './catalog.js?v=0413s';
-import { PROMPTS, PROMPT_CATEGORIES, searchPrompts } from './prompts.js?v=0413s';
-import { imageRequestBody, imageError, fileNameFor, imageIntent, IMAGE_MODELS, IMAGE_SIZES, sizeOf } from './images.js?v=0413s';
-import { proofFor } from './proof.js?v=0413s';
+} from './keys.js?v=0413t';
+import { SHARED_PROXY_URL, SHARED_MODEL, SITES, SCAN_SERVICES } from './config.js?v=0413t';
+import { buildCatalog, findEntry, defaultEntry, enginePlan, canAnswer } from './catalog.js?v=0413t';
+import { PROMPTS, PROMPT_CATEGORIES, searchPrompts } from './prompts.js?v=0413t';
+import { imageRequestBody, imageError, fileNameFor, imageIntent, IMAGE_MODELS, IMAGE_SIZES, sizeOf } from './images.js?v=0413t';
+import { proofFor } from './proof.js?v=0413t';
 // المكتبة اختيارية في التحميل: لو الملف مش منشور، الصفحة كلها تفضل شغالة.
-const libMod = await import('./library.js?v=0413s').catch(() => null);
+const libMod = await import('./library.js?v=0413t').catch(() => null);
 const loadLibrary = libMod ? libMod.loadLibrary : async () => ({ skills: [], animations: [], prompts: [], ok: false, errors: ['library-unavailable'] });
 const buildIndex = libMod ? libMod.buildIndex : () => [];
 const libSearch = libMod ? libMod.search : () => [];
 const kindLabel = libMod ? libMod.kindLabel : () => '';
 const codeItem = libMod ? libMod.codeItem : () => null;
 const itemLink = libMod ? libMod.itemLink : () => '';
-import { buildChain, nextCandidate, shouldRetry, failureLine } from './fallback.js?v=0413s';
-import { crewReviewPrompt, pickReviewer, crewSummary, crewHeadline } from './crew.js?v=0413s';
+import { buildChain, nextCandidate, shouldRetry, failureLine } from './fallback.js?v=0413t';
+import { crewReviewPrompt, pickReviewer, crewSummary, crewHeadline } from './crew.js?v=0413t';
 // ملف الفريق بيتحمّل بشكل اختياري: لو مش منشور، الصفحة كلها تفضل شغالة عادي.
-const teamMod = await import('./team.js?v=0413s').catch(() => null);
+const teamMod = await import('./team.js?v=0413t').catch(() => null);
 const TEAM_STEPS = teamMod ? teamMod.TEAM_STEPS : [];
 const unlockTeamApi = teamMod ? teamMod.unlockTeam : async () => ({ ok: false });
 const pickThree = teamMod ? teamMod.pickThree : () => [];
 const draftMessages = teamMod ? teamMod.draftMessages : () => [];
 const critiqueMessages = teamMod ? teamMod.critiqueMessages : () => [];
 const reviewMessages = teamMod ? teamMod.reviewMessages : () => [];
-import { isConfigured, applyProvider } from './remote.js?v=0413s';
-import { VERSIONS, CURRENT_VERSION } from './changelog.js?v=0413s';
+import { isConfigured, applyProvider } from './remote.js?v=0413t';
+import { VERSIONS, CURRENT_VERSION } from './changelog.js?v=0413t';
 
 /* ============ التخزين ============ */
 const KEY = 'aql.v1';
@@ -363,6 +363,18 @@ function renderCompare(question, results, review = null, summary = null) {
   return node;
 }
 
+function clearStoredKey() {
+  try {
+    state.keys = (state.keys || []).filter(k => k.scope === 'shared');
+    state.activeKeyId = null;
+    state.settings.apiKey = '';
+    state.settings.engine = 'local';
+    save();
+    engine = null;
+    if (typeof refreshCatalog === 'function') refreshCatalog();
+  } catch (e) { /* مفيش حاجة تمسك */ }
+}
+
 /* ============ مكتبة المهارات ============ */
 let libraryItems = [];
 let libraryState = { loaded: 0, total: 0, ok: false, errors: [] };
@@ -588,10 +600,19 @@ function toolCardEl(tool) {
   return div;
 }
 
-function noteEl(text) {
+function noteEl(text, action) {
   const d = document.createElement('div');
   d.className = 'msg-foot';
   d.textContent = text;
+  if (action && action.label && action.run) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'chipbtn';
+    b.style.marginInlineStart = '8px';
+    b.textContent = action.label;
+    b.addEventListener('click', () => { action.run(); b.disabled = true; b.textContent = 'اتمسح'; });
+    d.appendChild(b);
+  }
   return d;
 }
 
@@ -791,6 +812,7 @@ async function streamReply(chat) {
   const botMsg = { role: 'assistant', content: '', clean: '', ts: Date.now(), tool: null };
   const tried = [];
   let noteLine = '';
+  let noteAction = '';
   try {
     let eng = await getEngine();
     tried.push(state.settings.activeModelId);
@@ -816,8 +838,14 @@ async function streamReply(chat) {
           if (turn || stopRequested || !shouldRetry(e)) throw e;
           const alt = pickAltEngine(tried);
           if (!alt) throw e;
+          const msg = String((e && e.message) || '');
+          const rejected = /\b40[13]\b/.test(msg);
+          const wasOwn = (tried[0] || '').startsWith('own:');
           tried.push(alt.id);
-          noteLine = failureLine(alt.from, e);
+          noteLine = rejected && wasOwn
+            ? 'مفتاحك المحفوظ اترفض من المزود، فحوّلت الرد على المفاتيح الجاهزة. لو المفتاح ده مش نافع امسحه.'
+            : failureLine(alt.from, e);
+          if (rejected && wasOwn) noteAction = 'clearKey';
           eng = alt.engine;
         }
       }
@@ -847,7 +875,7 @@ async function streamReply(chat) {
 
     botMsg.content = acc.replace(TOOL_RE, '').trim();
     botMsg.clean = botMsg.content;
-    if (noteLine) botMsg.note = noteLine;
+    if (noteLine) { botMsg.note = noteLine; if (noteAction) botMsg.noteAction = noteAction; }
     if (!botMsg.content) botMsg.content = 'معلش، محصلش رد. جرّب تاني أو ابعت السؤال بشكل أبسط.';
     const lastUser = [...chat.messages].reverse().find(m => m.role === 'user');
     const usedItem = libraryItems.length && lastUser ? codeItem(libraryItems, lastUser.content) : null;
@@ -855,7 +883,7 @@ async function streamReply(chat) {
     if (node) {
       body.innerHTML = mdToHtml(botMsg.content);
       if (botMsg.library) body.insertBefore(noteEl(libraryCredit(usedItem)), body.firstChild);
-      if (botMsg.note) body.insertBefore(noteEl(botMsg.note), body.firstChild);
+      if (botMsg.note) body.insertBefore(noteEl(botMsg.note, botMsg.noteAction === 'clearKey' ? { label: 'امسح المفتاح', run: clearStoredKey } : null), body.firstChild);
       if (botMsg.tool) body.appendChild(toolCardEl(botMsg.tool));
     }
     chat.messages.push(botMsg);
