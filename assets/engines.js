@@ -1,3 +1,5 @@
+import { proofFor } from './proof.js?v=0412c';
+
 // محركات عقل — محلي على الجهاز (WebGPU عبر WebLLM) أو سيرفر بمفتاحك (OpenAI-compatible).
 
 export const MODELS = [
@@ -93,12 +95,14 @@ export class RemoteEngine {
   async *stream(messages, opts = {}) {
     if (!this.ready) throw new Error('كمّل بيانات السيرفر في الإعدادات (العنوان، المفتاح، الموديل).');
     this.abort = new AbortController();
+    const proof = await proofFor(this.base);
     const res = await fetch(this.base + '/chat/completions', {
       method: 'POST',
       signal: this.abort.signal,
       headers: {
         'Content-Type': 'application/json',
-        'Authorization': 'Bearer ' + this.key
+        ...(this.key ? { 'Authorization': 'Bearer ' + this.key } : {}),
+        ...(proof ? { 'X-Aql-Proof': proof } : {})
       },
       body: JSON.stringify({
         model: this.model,
@@ -110,6 +114,13 @@ export class RemoteEngine {
     if (!res.ok || !res.body) {
       const t = await res.text().catch(() => '');
       throw new Error(`السيرفر رجّع ${res.status}. ${t.slice(0, 200)}`);
+    }
+    const ctype = (res.headers && res.headers.get && res.headers.get('content-type')) || '';
+    if (ctype.includes('application/json')) {
+      const j = await res.json();
+      const t = (j && j.choices && j.choices[0] && j.choices[0].message && j.choices[0].message.content) || '';
+      if (t) yield t;
+      return;
     }
     const reader = res.body.getReader();
     const dec = new TextDecoder();
