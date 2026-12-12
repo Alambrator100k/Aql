@@ -1,7 +1,7 @@
 # قائمة النشر
 
-آخر نسخة على اللينك: **v0.4**
-النسخة الجاهزة: **v0.5** — ٢٠ مهارة + قايمة موديلات لكل مزود + كاش الأصول
+آخر نسخة على اللينك: **v0.5**
+النسخة الجاهزة: **v0.6** — تحصين البروكسي (تحدي + حصص + قايمة موديلات)
 
 ## إزاي النشر بيحصل
 كل ملف ليه issue عنوانه `LIBFILE:<path>:<n>` وجسمه محتوى الملف (من غير سطر أخير — الـworkflow بيلزق من غير ما يضيف).
@@ -30,26 +30,28 @@
 
 ```
 SHA256 (بايتات الملف المحلي؛ الملف على جيت هاب أقل بايت واحد = السطر الأخير)
-9e855e2e4ed7c9fa85ed6c09a156df1baf9a0a108465e486e6be5ceb37efed47  index.html
-7c6ec62a3dd33aad5d7b36fde16b12ad15a11fc5920cf307f203a89fbd54fa5d  README.md
-3a73b26c0d809be3feea6ef14c522633b134a0aeeb76853c70fe8a7c91b6f8a8  ROADMAP.md
+f6670b209a9a762c8a4054bba834f9853c846cc961a268c7e60c1a36819606cb  index.html
+ec67154420792b4a114d2e72ed1c3a4db57ebd1e29fe58a24fdd2fd8885c7d76  README.md
+262346a89618be790d73ad86f7620eb4555c15d01fec18128837d9d005ec6c5f  ROADMAP.md
 92d73b29960f0577fa8d0af1b53df7a192782bc9fa4fd59fd280e4451ca0978b  SKILLS.md
 40649d44fb3ee46b4824843d3e019581ae4a18fa5fad104097564f138882710b  package.json
 90b018d2eb8d6bb6bc2d6fd5345a5eaecd54e72810cf35d0a0ca1ed768834c43  assets/router.js
-a1d36ab98fcf44d151b3516c8a65c2307dc7e44d31106baadcf2ee31401a50d9  assets/keys.js
+c82ddb2d3cf77696b542eb775ecd9a251de64fa7f4e0fc0a9cb297541284787c  assets/keys.js
 b8e41aa4f347c8cae4daa12efba75189aeee94765ea040e34880f77784681b35  assets/config.js
-6ab1e480bd7b895e69e62b20c4d4ed92c7748af8ee8c24348e0798881da720f0  assets/app.js
+470a9d01731c609fc1b0efa9dde81215d430d105a9d4f5f19dee236359bba114  assets/proof.js
+9f3bf239a5b236f6df14add2f1427f36ac03311575e1cd978c5bb1fd30a8b858  assets/app.js
 e8776f9b8b48e1bbe7cb0a509fc3c8051292c70151196e3c68a1dd66061d1726  assets/app.css
 4de67284322a5ae5a800f2d8443d1d548c6c896da0b68018b24bc2c1eecb5a99  assets/skills.js
+230e73624502b376c518a08b23b89a89193cdcf8c73f8d45f9e2423cea1c9fc4  assets/engines.js
 0c596169381e60e1bbc565120788aa3920821b4a2f6a2479186eba6a52f07c47  assets/prompts.js
-a1b0f4bb975ea8388c1611e1dc06d0493b9cdd491fa2b5a6df07fbc5f2c06cf8  assets/engines.js
 00bd56b0251cc0c6ce2537da8fe5983d04cd5ff1baab552b1b5c7310562e25e5  tests/router.test.mjs
 b8cb86b71dc73e52d18a55628fef3177192a4080e628349051ab8aab0fa14c70  tests/keys.test.mjs
 e6e2e64949f2a1bc16383b55cf211d42df84705776d43246f2880af650bcbe63  tests/skills.test.mjs
-784746245584ac5a8b9449f4a6a1a5351c2e7ed16b0e3b3740b7bdcd4f2b6dc8  tests/remote.test.mjs
-235178af6b63297c90eae1dbc4a46d68c04d28be1c9c3358ad4321342ea502d2  worker/worker.js
-3f28c33140d2c796c79a016847a18e0fbb200e62dcbd4fbb84df9867974673b8  worker/wrangler.toml
-f65ec3b273c0a59d1b0ad308e5223bbc6093f750f3da89f96f0ba0a5d9743446  worker/README.md
+0ab5363a878d2f27c7eea8c1c9d56ab82273191e29909c793a3bd078700c0364  tests/proof.test.mjs
+8a2736e0d4543193479f986d34f324ab759d6884767d528f328cd03ed6e61d3d  tests/worker.test.mjs
+7f5345cb8a4692d0e1ba406b82ab8bfd56d2a95d152d3f1a214d2bd96eb51050  worker/worker.js
+ab9e408427c4692a51e597ec35e6b8c75865e81ceb3436ada5a6756e7e80aff7  worker/wrangler.toml
+cc4b7b06c001dd081f89b9bb6ce1a8064fd02d2162f14355081ca788693dc3f8  worker/README.md
 ```
 
 ## درس اتعلمناه
