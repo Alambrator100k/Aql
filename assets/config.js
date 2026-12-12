@@ -77,3 +77,27 @@ export const SITES = [
     tags: ['دراسة', 'ورش', 'مذاكرة']
   }
 ];
+
+// خدمات الفحص اللي موقع أيمن بيستخدمها + خدمات الملفات والصور.
+// كل واحدة: اسم، وقاعدة رابط، وبادئة/لاحقة بتتحط حوالين الهدف.
+export const SCAN_SERVICES = {
+  url: [
+    { id: 'virustotal', name: 'VirusTotal', base: 'https://www.virustotal.com/gui/url/', prefix: '', suffix: '', mode: 'b64' },
+    { id: 'urlvoid', name: 'URLVoid', base: 'https://www.urlvoid.com/scan/', prefix: '', suffix: '/', mode: 'domain' },
+    { id: 'urlquery', name: 'urlquery', base: 'https://urlquery.net/search?q=', prefix: '', suffix: '', mode: 'raw' },
+    { id: 'hathr', name: 'hathr.sa', base: 'https://hathr.sa/url/?url=', prefix: '', suffix: '', mode: 'raw' },
+    { id: 'hub', name: 'صفحة أيمن للفحص', base: 'https://alambrator100k.github.io/URL/', prefix: '', suffix: '', mode: 'page' }
+  ],
+  file: [
+    { id: 'virustotal-file', name: 'VirusTotal', base: 'https://www.virustotal.com/gui/home/upload', prefix: '', suffix: '', mode: 'page' },
+    { id: 'hybrid', name: 'Hybrid Analysis', base: 'https://www.hybrid-analysis.com/', prefix: '', suffix: '', mode: 'page' },
+    { id: 'opswat', name: 'MetaDefender', base: 'https://metadefender.opswat.com/', prefix: '', suffix: '', mode: 'page' },
+    { id: 'jotti', name: 'Jotti', base: 'https://virusscan.jotti.org/', prefix: '', suffix: '', mode: 'page' }
+  ],
+  image: [
+    { id: 'hive', name: 'Hive Moderation (كشف AI)', base: 'https://hivemoderation.com/ai-generated-content-detection', prefix: '', suffix: '', mode: 'page' },
+    { id: 'illuminarty', name: 'Illuminarty', base: 'https://illuminarty.ai/', prefix: '', suffix: '', mode: 'page' },
+    { id: 'aiornot', name: 'AI or Not', base: 'https://www.aiornot.com/', prefix: '', suffix: '', mode: 'page' },
+    { id: 'vt-image', name: 'VirusTotal (ملفات)', base: 'https://www.virustotal.com/gui/home/upload', prefix: '', suffix: '', mode: 'page' }
+  ]
+};
