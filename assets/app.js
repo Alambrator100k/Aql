@@ -1,0 +1,749 @@
+import { MODELS, LocalEngine, RemoteEngine } from './engines.js';
+import { createSkills } from './skills.js';
+import { PROMPTS, PROMPT_CATEGORIES, searchPrompts } from './prompts.js';
+
+/* ============ التخزين ============ */
+const KEY = 'aql.v1';
+
+const DEFAULTS = {
+  settings: {
+    engine: 'local',
+    model: 'Llama-3.2-1B-Instruct-q4f16_1-MLC',
+    theme: 'auto',
+    font: 16,
+    voiceOut: false,
+    apiBase: '',
+    apiKey: '',
+    apiModel: ''
+  },
+  chats: [],
+  memory: [],
+  notes: [],
+  currentChatId: null
+};
+
+function load() {
+  try {
+    const raw = localStorage.getItem(KEY);
+    if (!raw) return structuredClone(DEFAULTS);
+    const data = JSON.parse(raw);
+    return {
+      settings: { ...DEFAULTS.settings, ...(data.settings || {}) },
+      chats: Array.isArray(data.chats) ? data.chats : [],
+      memory: Array.isArray(data.memory) ? data.memory : [],
+      notes: Array.isArray(data.notes) ? data.notes : [],
+      currentChatId: data.currentChatId || null
+    };
+  } catch (e) {
+    return structuredClone(DEFAULTS);
+  }
+}
+
+let state = load();
+let saveTimer = null;
+function save() {
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(() => {
+    try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) { console.warn('مش قادر أحفظ', e); }
+  }, 120);
+}
+
+const uid = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4);
+
+/* ============ المهارات ============ */
+const skills = createSkills({
+  getMemory: () => state.memory,
+  addMemory(text) {
+    const item = { id: uid(), text, ts: Date.now() };
+    state.memory.unshift(item); save(); renderMemory();
+    return item;
+  },
+  getNotes: () => state.notes,
+  addNote(name, body) {
+    const n = { id: uid(), name, body, ts: Date.now() };
+    state.notes.unshift(n); save(); renderNotes();
+    return n;
+  },
+  searchPrompts
+});
+
+/* ============ عناصر الواجهة ============ */
+const $ = sel => document.querySelector(sel);
+const el = {
+  app: $('#app'), stage: document.querySelector('.stage'), hero: $('#hero'), thread: $('#thread'),
+  input: $('#input'), composer: $('#composer'), send: $('#btnSend'), mic: $('#btnMic'),
+  chip: $('#engineChip'), chipText: $('#engineChipText'), pill: document.querySelector('#enginePill span'),
+  brandState: $('#brandState'),
+  engineCard: $('#engineCard'), engineDot: $('#engineDot'), engineCardTitle: $('#engineCardTitle'),
+  engineCardNote: $('#engineCardNote'), btnLoad: $('#btnLoadModel'), btnAlt: $('#btnEngineAlt'),
+  progress: $('#engineProgress'), fill: $('#progressFill'), progressText: $('#progressText'),
+  drawer: $('#drawer'), scrim: $('#scrim'),
+  dlgSettings: $('#dlgSettings'), dlgTools: $('#dlgTools'),
+  tplMsg: $('#tplMsg')
+};
+
+/* ============ الثيم والخط ============ */
+function applyTheme() {
+  const mode = state.settings.theme || 'auto';
+  const h = new Date().getHours();
+  const dark = mode === 'dark' || (mode === 'auto' && (h < 6 || h >= 18));
+  document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
+  const meta = document.querySelector('meta[name=theme-color]');
+  if (meta) meta.setAttribute('content', dark ? '#0b0d10' : '#f6f3ec');
+}
+function applyFont() {
+  document.documentElement.style.setProperty('--fs', (state.settings.font || 16) + 'px');
+}
+applyTheme(); applyFont();
+setInterval(applyTheme, 60000);
+
+/* ============ محوّل ماركداون خفيف ============ */
+function escapeHtml(s) {
+  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+function mdToHtml(src) {
+  const blocks = [];
+  let text = escapeHtml(src || '');
+  text = text.replace(/```[a-zA-Z0-9]*\n?([\s\S]*?)```/g, (m, code) => {
+    blocks.push('<pre><code>' + code.replace(/\n$/, '') + '</code></pre>');
+    return '\u0000B' + (blocks.length - 1) + '\u0000';
+  });
+  text = text.replace(/`([^`\n]+)`/g, '<code>$1</code>');
+  text = text.replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>');
+  text = text.replace(/(^|[\s(])\*([^*\n]+)\*/g, '$1<em>$2</em>');
+  text = text.replace(/(https?:\/\/[^\s<]+)/g, '<a href="$1" target="_blank" rel="noopener">$1</a>');
+
+  const lines = text.split('\n');
+  let out = '', mode = null, buf = [];
+  const flush = () => {
+    if (!buf.length) return;
+    if (mode === 'ul') out += '<ul>' + buf.map(l => '<li>' + l + '</li>').join('') + '</ul>';
+    else if (mode === 'ol') out += '<ol>' + buf.map(l => '<li>' + l + '</li>').join('') + '</ol>';
+    else out += buf.map(l => '<p>' + l + '</p>').join('');
+    buf = [];
+  };
+  for (const raw of lines) {
+    const line = raw.trim();
+    const ul = line.match(/^[-•*]\s+(.*)$/);
+    const ol = line.match(/^\d+[.)]\s+(.*)$/);
+    if (ul) { if (mode !== 'ul') { flush(); mode = 'ul'; } buf.push(ul[1]); }
+    else if (ol) { if (mode !== 'ol') { flush(); mode = 'ol'; } buf.push(ol[1]); }
+    else if (!line) { flush(); mode = null; }
+    else { if (mode) { flush(); mode = null; } buf.push(line); }
+  }
+  flush();
+  out = out.replace(/\u0000B(\d+)\u0000/g, (m, i) => blocks[Number(i)]);
+  return out;
+}
+
+/* ============ المحرك ============ */
+let engine = null;
+let engineBusy = false;
+let stopRequested = false;
+
+function setChip(text, live) {
+  el.chipText.textContent = text;
+  el.chip.classList.toggle('is-live', !!live);
+}
+function setEngineCard(title, note, dotState) {
+  el.engineCardTitle.textContent = title;
+  el.engineCardNote.textContent = note;
+  el.engineDot.className = 'dot' + (dotState ? ' ' + dotState : '');
+}
+
+async function ensureLocalEngine() {
+  const modelId = state.settings.model;
+  if (engine && engine.kind === 'local' && engine.ready && engine.modelId === modelId) return engine;
+  const support = await LocalEngine.supported();
+  if (!support.ok) {
+    setEngineCard('المحرك المحلي مش متاح في المتصفح ده', support.reason + ' تقدر تشغّل المحرك السحابي بمفتاحك من الإعدادات.', '');
+    setChip('مش متاح', false);
+    throw new Error(support.reason);
+  }
+  const e = new LocalEngine();
+  el.progress.hidden = false;
+  el.fill.style.width = '2%';
+  el.progressText.textContent = 'بجهز المحرك…';
+  setChip('بيتحمّل…', false);
+  setEngineCard('بجهز المحرك المحلي…', 'أول مرة بس بيتحمّل الموديل، بعدها بيفضل محفوظ في المتصفح.', 'busy');
+  await e.load(modelId, p => {
+    const pct = Math.round((p.progress || 0) * 100);
+    el.fill.style.width = Math.max(2, Math.min(100, pct)) + '%';
+    el.progressText.textContent = (p.text || 'بجهز…') + (pct ? ` (${pct}%)` : '');
+    setChip(pct ? `بيتحمّل ${pct}%` : 'بيتحمّل…', false);
+  });
+  engine = e;
+  el.progress.hidden = true;
+  const m = MODELS.find(x => x.id === modelId);
+  setChip(m ? m.tag : 'شغال', true);
+  setEngineCard('المحرك المحلي شغال', `الموديل: ${m ? m.label : modelId} — كل الكلام بيتعالج على جهازك.`, 'ok');
+  el.pill.textContent = 'محلي على جهازك';
+  el.brandState.textContent = 'شغال على جهازك';
+  return engine;
+}
+
+function ensureRemoteEngine() {
+  const { apiBase, apiKey, apiModel } = state.settings;
+  const e = new RemoteEngine({ base: apiBase, key: apiKey, model: apiModel });
+  if (!e.ready) throw new Error('كمّل بيانات السيرفر في الإعدادات الأول (العنوان، المفتاح، اسم الموديل).');
+  engine = e;
+  setChip(apiModel || 'سحابي', true);
+  setEngineCard('المحرك السحابي جاهز', `بيستخدم ${apiModel} على ${apiBase}. المفتاح متخزن على جهازك بس.`, 'ok');
+  el.pill.textContent = 'سحابي بمفتاحك';
+  el.brandState.textContent = 'شغال سحابي';
+  return e;
+}
+
+async function getEngine() {
+  if (state.settings.engine === 'remote') return ensureRemoteEngine();
+  return ensureLocalEngine();
+}
+
+/* ============ بناء الرسائل ============ */
+function systemPrompt() {
+  const mem = state.memory.slice(0, 40).map(m => '- ' + m.text).join('\n');
+  const notes = state.notes.slice(0, 20).map(n => '- ' + n.name + ': ' + n.body).join('\n');
+  const tools = skills.list.map(s => `- ${s.id}: ${s.desc} (مثال: ${s.example || 'بدون مدخل'})`).join('\n');
+  return `انت «عقل»، مساعد ذكاء اصطناعي خاص بأيمن أبوزيد (ALAMBRATOR)، طالب في كلية تكنولوجيا الصناعة والطاقة بمدينة برج العرب، مهتم بالأمن السيبراني والبرمجة وصناعة الفيديوهات.
+
+طريقة كلامك: عربي مصري بسيط ومباشر، جمل قصيرة، من غير مبالغة ولا كلام فاضي. لو السؤال تقني اشرح بمثال عملي. لو مش متأكد قول مش متأكد. متخترعش معلومات ولا أرقام.
+
+عندك مهارات بتنفّذ شغل حقيقي على جهاز المستخدم. لو محتاج واحدة منهم، اكتب سطر لوحده بالشكل ده بالظبط:
+[[tool:اسم_المهارة {"المدخل":"القيمة"}]]
+وبعد ما ترجعلك النتيجة، كمّل الإجابة بالعربي. متكتبش السطر ده لو مش محتاجه.
+
+المهارات المتاحة:
+${tools}
+
+${mem ? 'اللي بتعرفه عن أيمن:\n' + mem : ''}
+${notes ? '\nملاحظاته المحفوظة:\n' + notes : ''}
+
+تاريخ النهاردة: ${new Date().toLocaleDateString('ar-EG', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}.`;
+}
+
+function buildMessages(chat, extra = []) {
+  const msgs = [{ role: 'system', content: systemPrompt() }];
+  const recent = chat.messages.filter(m => m.role === 'user' || m.role === 'assistant').slice(-12);
+  for (const m of recent) {
+    msgs.push({ role: m.role, content: m.clean || m.content });
+  }
+  return msgs.concat(extra);
+}
+
+/* ============ المحادثات ============ */
+function currentChat() {
+  let chat = state.chats.find(c => c.id === state.currentChatId);
+  if (!chat) {
+    chat = { id: uid(), title: 'محادثة جديدة', createdAt: Date.now(), messages: [] };
+    state.chats.unshift(chat);
+    state.currentChatId = chat.id;
+    save();
+  }
+  return chat;
+}
+
+function newChat() {
+  const chat = { id: uid(), title: 'محادثة جديدة', createdAt: Date.now(), messages: [] };
+  state.chats.unshift(chat);
+  state.currentChatId = chat.id;
+  save();
+  renderThread();
+  renderChats();
+  closeDrawer();
+  el.input.focus();
+}
+
+function renderThread() {
+  const chat = state.chats.find(c => c.id === state.currentChatId);
+  el.thread.innerHTML = '';
+  const msgs = chat ? chat.messages : [];
+  el.hero.style.display = msgs.length ? 'none' : '';
+  for (const m of msgs) {
+    const node = addMessageNode(m.role === 'user' ? 'user' : 'bot', m.content, m.ts, false);
+    if (m.tool) node.querySelector('.msg-body').appendChild(toolCardEl(m.tool));
+  }
+  scrollBottom();
+}
+
+function scrollBottom() {
+  requestAnimationFrame(() => { el.stage.scrollTop = el.stage.scrollHeight; });
+}
+
+function addMessageNode(role, text, ts, animate = true) {
+  const node = el.tplMsg.content.firstElementChild.cloneNode(true);
+  node.classList.add(role);
+  node.querySelector('.who').textContent = role === 'user' ? 'أيمن' : 'عقل';
+  node.querySelector('.meta').textContent = new Date(ts || Date.now()).toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' });
+  const body = node.querySelector('.msg-body');
+  if (role === 'user') body.textContent = text;
+  else body.innerHTML = mdToHtml(text);
+  if (!animate) node.style.animation = 'none';
+  node.querySelector('[data-act=copy]').addEventListener('click', async () => {
+    try { await navigator.clipboard.writeText(body.innerText); } catch (e) {}
+  });
+  node.querySelector('[data-act=speak]').addEventListener('click', () => speak(body.innerText));
+  el.thread.appendChild(node);
+  el.hero.style.display = 'none';
+  return node;
+}
+
+function toolCardEl(tool) {
+  const div = document.createElement('div');
+  div.className = 'tool-card';
+  div.innerHTML = '<svg><use href="#i-tools"/></svg><div><strong>' + escapeHtml(tool.id) + '</strong><br><code>' + escapeHtml(tool.text || '') + '</code></div>';
+  return div;
+}
+
+/* ============ إرسال الرسالة ============ */
+const TOOL_RE = /\[\[tool:\s*([a-z_]+)\s*(\{[\s\S]*?\})?\s*\]\]/gi;
+
+function parseToolArgs(raw) {
+  if (!raw) return '';
+  try {
+    const obj = JSON.parse(raw);
+    return obj;
+  } catch (e) {
+    return raw;
+  }
+}
+
+function deterministic(message) {
+  const t = message.trim();
+  // حفظ في الذاكرة
+  const mem = t.match(/^(?:افتكر|اتذكر|تذكر|خد بالك)\s+(?:إن|ان|أن)?\s*([\s\S]+)$/);
+  if (mem && mem[1].length > 2) {
+    const res = skills.run('remember', mem[1].trim());
+    return { reply: res.text + ' هفضل فاكرها معاك.', tool: { id: 'remember', text: res.text } };
+  }
+  // الوقت
+  if (/^(الوقت|الساعة|التاريخ|النهاردة|اليوم)\b/.test(t) && t.length < 24) {
+    const res = skills.run('time', '');
+    return { reply: res.text, tool: { id: 'time', text: res.text } };
+  }
+  // عملية حسابية صافية
+  if (/^[\d\s+\-*/^%().٠-٩×÷,]+$/.test(t) && /[\d٠-٩]/.test(t) && /[+\-*/^×÷]/.test(t)) {
+    const res = skills.run('calc', t);
+    if (res.ok) return { reply: res.text, tool: { id: 'calc', text: res.text } };
+  }
+  return null;
+}
+
+async function sendMessage(text) {
+  const chat = currentChat();
+  const msg = { role: 'user', content: text, ts: Date.now() };
+  chat.messages.push(msg);
+  if (chat.messages.filter(m => m.role === 'user').length === 1) {
+    chat.title = text.slice(0, 42);
+    renderChats();
+  }
+  addMessageNode('user', text, msg.ts);
+  save();
+  scrollBottom();
+
+  const quick = deterministic(text);
+  if (quick) {
+    const bot = { role: 'assistant', content: quick.reply, ts: Date.now(), tool: quick.tool };
+    chat.messages.push(bot);
+    const node = addMessageNode('bot', quick.reply, bot.ts);
+    if (quick.tool) node.querySelector('.msg-body').appendChild(toolCardEl(quick.tool));
+    save(); renderChats(); scrollBottom();
+    if (state.settings.voiceOut) speak(quick.reply);
+    return;
+  }
+
+  await streamReply(chat);
+}
+
+async function streamReply(chat) {
+  let node = null, body = null;
+  let rounds = 0;
+  stopRequested = false;
+
+  const botMsg = { role: 'assistant', content: '', clean: '', ts: Date.now(), tool: null };
+  try {
+    const eng = await getEngine();
+
+    let messages = buildMessages(chat);
+    let acc = '';
+
+    while (rounds < 3) {
+      node = addMessageNode('bot', '', Date.now());
+      body = node.querySelector('.msg-body');
+      body.innerHTML = '<span class="typing"><i></i><i></i><i></i></span>';
+      let turn = '';
+      for await (const delta of eng.stream(messages)) {
+        if (stopRequested) break;
+        turn += delta;
+        body.innerHTML = mdToHtml(acc + turn);
+        scrollBottom();
+      }
+      acc += turn;
+      const calls = [...acc.matchAll(TOOL_RE)];
+      if (!calls.length || stopRequested || rounds >= 2) break;
+
+      // شغّل الأدوات المطلوبة
+      const results = [];
+      for (const c of calls) {
+        const id = c[1];
+        const res = skills.run(id, parseToolArgs(c[2]));
+        results.push(`[${id}] ${res.text}`);
+        const card = toolCardEl({ id, text: res.text });
+        body.appendChild(card);
+        botMsg.tool = { id, text: res.text };
+      }
+      const cleanAcc = acc.replace(TOOL_RE, '').trim();
+      messages = buildMessages(chat, [
+        { role: 'assistant', content: acc },
+        { role: 'user', content: 'نتيجة المهارة: ' + results.join(' / ') + '\nكمّل الإجابة باختصار بالمصري، من غير ما تكرر السطر بتاع المهارة.' }
+      ]);
+      acc = cleanAcc ? cleanAcc + '\n' : '';
+      rounds++;
+      node.remove();
+    }
+
+    botMsg.content = acc.replace(TOOL_RE, '').trim();
+    botMsg.clean = botMsg.content;
+    if (!botMsg.content) botMsg.content = 'معلش، محصلش رد. جرّب تاني أو ابعت السؤال بشكل أبسط.';
+    if (node) {
+      body.innerHTML = mdToHtml(botMsg.content);
+      if (botMsg.tool) body.appendChild(toolCardEl(botMsg.tool));
+    }
+    chat.messages.push(botMsg);
+    save(); renderChats(); scrollBottom();
+    if (state.settings.voiceOut) speak(botMsg.content);
+  } catch (err) {
+    const text = 'حصلت مشكلة: ' + (err && err.message ? err.message : String(err));
+    if (node && body) {
+      body.innerHTML = mdToHtml(text);
+    } else {
+      addMessageNode('bot', text, Date.now());
+    }
+    botMsg.content = text;
+    chat.messages.push(botMsg);
+    save();
+    setChip('مش شغال', false);
+  } finally {
+    engineBusy = false;
+    updateSendState();
+  }
+}
+
+/* ============ الصوت ============ */
+let recognizer = null;
+function startMic() {
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SR) { alert('المتصفح ده مش بيدعم الكتابة بالصوت.'); return; }
+  if (recognizer) { recognizer.stop(); recognizer = null; el.mic.classList.remove('is-on'); return; }
+  recognizer = new SR();
+  recognizer.lang = 'ar-EG';
+  recognizer.interimResults = true;
+  recognizer.continuous = false;
+  recognizer.onresult = ev => {
+    let txt = '';
+    for (let i = 0; i < ev.results.length; i++) txt += ev.results[i][0].transcript;
+    el.input.value = txt;
+    autoGrow();
+  };
+  recognizer.onend = () => { el.mic.classList.remove('is-on'); recognizer = null; };
+  recognizer.onerror = () => { el.mic.classList.remove('is-on'); recognizer = null; };
+  el.mic.classList.add('is-on');
+  recognizer.start();
+}
+
+let speaking = false;
+function speak(text) {
+  if (!('speechSynthesis' in window)) return;
+  if (speaking) { speechSynthesis.cancel(); speaking = false; return; }
+  const clean = text.replace(/```[\s\S]*?```/g, ' كود ').slice(0, 1200);
+  const u = new SpeechSynthesisUtterance(clean);
+  const voices = speechSynthesis.getVoices();
+  const ar = voices.find(v => /ar[-_]EG/i.test(v.lang)) || voices.find(v => /^ar/i.test(v.lang));
+  if (ar) u.voice = ar;
+  u.lang = ar ? ar.lang : 'ar-EG';
+  u.rate = 1;
+  u.onend = () => { speaking = false; };
+  speaking = true;
+  speechSynthesis.speak(u);
+}
+
+/* ============ الدرج ============ */
+function openDrawer() {
+  el.drawer.hidden = false;
+  el.scrim.hidden = false;
+  renderChats(); renderMemory(); renderNotes(); renderPrompts();
+}
+function closeDrawer() { el.drawer.hidden = true; el.scrim.hidden = true; }
+
+function renderChats() {
+  const pane = document.querySelector('#paneChats');
+  if (!pane) return;
+  pane.innerHTML = '';
+  if (!state.chats.length) { pane.innerHTML = '<p class="empty">مفيش محادثات لسه. ابدأ واحدة جديدة.</p>'; return; }
+  for (const c of state.chats.slice(0, 60)) {
+    const b = document.createElement('button');
+    b.className = 'item' + (c.id === state.currentChatId ? ' is-on' : '');
+    b.innerHTML = '<span>' + escapeHtml(c.title || 'محادثة') + '</span><small>' + new Date(c.createdAt).toLocaleDateString('ar-EG', { day: 'numeric', month: 'short' }) + '</small>';
+    b.addEventListener('click', () => {
+      state.currentChatId = c.id; save(); renderThread(); renderChats(); closeDrawer();
+    });
+    const del = document.createElement('button');
+    del.className = 'icon-btn';
+    del.innerHTML = '<svg><use href="#i-trash"/></svg>';
+    del.addEventListener('click', ev => {
+      ev.stopPropagation();
+      state.chats = state.chats.filter(x => x.id !== c.id);
+      if (state.currentChatId === c.id) state.currentChatId = state.chats[0] ? state.chats[0].id : null;
+      save(); renderChats(); renderThread();
+    });
+    b.appendChild(del);
+    pane.appendChild(b);
+  }
+}
+
+function renderMemory() {
+  const pane = document.querySelector('#paneMemory');
+  if (!pane) return;
+  pane.innerHTML = '';
+  if (!state.memory.length) { pane.innerHTML = '<p class="empty">لسه مفيش حاجة في الذاكرة. اكتب «افتكر إن…» في الشات.</p>'; return; }
+  for (const m of state.memory) {
+    const row = document.createElement('div');
+    row.className = 'item';
+    row.innerHTML = '<span>' + escapeHtml(m.text) + '</span>';
+    const del = document.createElement('button');
+    del.className = 'icon-btn';
+    del.innerHTML = '<svg><use href="#i-trash"/></svg>';
+    del.addEventListener('click', () => {
+      state.memory = state.memory.filter(x => x.id !== m.id);
+      save(); renderMemory();
+    });
+    row.appendChild(del);
+    pane.appendChild(row);
+  }
+}
+
+function renderNotes() {
+  const pane = document.querySelector('#paneNotes');
+  if (!pane) return;
+  pane.innerHTML = '';
+  if (!state.notes.length) { pane.innerHTML = '<p class="empty">مفيش ملاحظات. جرّب مهارة «ملاحظة».</p>'; return; }
+  for (const n of state.notes) {
+    const row = document.createElement('div');
+    row.className = 'item';
+    row.innerHTML = '<span><strong>' + escapeHtml(n.name) + '</strong> — ' + escapeHtml(n.body) + '</span>';
+    const del = document.createElement('button');
+    del.className = 'icon-btn';
+    del.innerHTML = '<svg><use href="#i-trash"/></svg>';
+    del.addEventListener('click', () => {
+      state.notes = state.notes.filter(x => x.id !== n.id);
+      save(); renderNotes();
+    });
+    row.appendChild(del);
+    pane.appendChild(row);
+  }
+}
+
+function renderPrompts(filter = '') {
+  const pane = document.querySelector('#panePrompts');
+  if (!pane) return;
+  pane.innerHTML = '';
+  const search = document.createElement('input');
+  search.type = 'text';
+  search.placeholder = 'دور في المكتبة…';
+  search.value = filter;
+  search.style.cssText = 'height:38px;border-radius:10px;border:1px solid var(--line-soft);background:var(--ink-3);color:var(--txt);padding:0 10px;font:inherit;font-size:.82rem';
+  search.addEventListener('input', () => renderPrompts(search.value));
+  pane.appendChild(search);
+
+  const list = searchPrompts(filter);
+  for (const cat of PROMPT_CATEGORIES) {
+    const items = list.filter(p => p.cat === cat.id);
+    if (!items.length) continue;
+    const h = document.createElement('div');
+    h.className = 'muted';
+    h.style.marginTop = '8px';
+    h.textContent = cat.name;
+    pane.appendChild(h);
+    for (const p of items) {
+      const b = document.createElement('button');
+      b.className = 'item';
+      b.innerHTML = '<span>' + escapeHtml(p.title) + '</span>';
+      b.title = p.text.slice(0, 90);
+      b.addEventListener('click', () => {
+        el.input.value = p.text;
+        autoGrow();
+        closeDrawer();
+        el.input.focus();
+      });
+      pane.appendChild(b);
+    }
+  }
+  if (!list.length) pane.insertAdjacentHTML('beforeend', '<p class="empty">مفيش برومت مطابق.</p>');
+}
+
+/* ============ نافذة الأدوات ============ */
+function renderTools() {
+  const list = $('#toolsList'), pick = $('#toolPick');
+  list.innerHTML = '';
+  pick.innerHTML = '';
+  for (const s of skills.list) {
+    const row = document.createElement('div');
+    row.className = 'tool-row';
+    row.innerHTML = '<strong>' + escapeHtml(s.title) + ' <code>' + escapeHtml(s.id) + '</code></strong><em>' + escapeHtml(s.desc) + '</em>';
+    list.appendChild(row);
+    const o = document.createElement('option');
+    o.value = s.id;
+    o.textContent = s.title;
+    pick.appendChild(o);
+  }
+}
+
+/* ============ الإعدادات ============ */
+function bindSettings() {
+  const s = state.settings;
+  const setModel = $('#setModel');
+  setModel.innerHTML = '';
+  for (const m of MODELS) {
+    const o = document.createElement('option');
+    o.value = m.id;
+    o.textContent = `${m.label} · ${m.size}`;
+    setModel.appendChild(o);
+  }
+  setModel.value = s.model;
+  $('#setEngine').value = s.engine;
+  $('#setTheme').value = s.theme;
+  $('#setFont').value = s.font;
+  $('#setVoiceOut').checked = !!s.voiceOut;
+  $('#setApiBase').value = s.apiBase;
+  $('#setApiKey').value = s.apiKey;
+  $('#setApiModel').value = s.apiModel;
+  toggleRemoteFields();
+
+  setModel.addEventListener('change', () => {
+    s.model = setModel.value;
+    engine = null;
+    save();
+    setEngineCard('المحرك المحلي مش محمّل', 'اخترت موديل جديد. اضغط «حمّل المحرك» عشان أجهزه.', '');
+    setChip('مش محمّل', false);
+  });
+  $('#setEngine').addEventListener('change', ev => {
+    s.engine = ev.target.value; save(); toggleRemoteFields();
+    if (s.engine === 'remote') { engine = null; ensureRemoteEngine(); }
+    else { engine = null; setChip('مش محمّل', false); }
+  });
+  $('#setTheme').addEventListener('change', ev => { s.theme = ev.target.value; save(); applyTheme(); });
+  $('#setFont').addEventListener('input', ev => { s.font = Number(ev.target.value); save(); applyFont(); });
+  $('#setVoiceOut').addEventListener('change', ev => { s.voiceOut = ev.target.checked; save(); });
+  for (const id of ['setApiBase', 'setApiKey', 'setApiModel']) {
+    $('#' + id).addEventListener('change', ev => {
+      const key = id === 'setApiBase' ? 'apiBase' : id === 'setApiKey' ? 'apiKey' : 'apiModel';
+      s[key] = ev.target.value.trim();
+      save();
+    });
+  }
+  $('#btnExport').addEventListener('click', () => {
+    const blob = new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'aql-backup-' + new Date().toISOString().slice(0, 10) + '.json';
+    a.click();
+  });
+  $('#btnWipe').addEventListener('click', () => {
+    if (!confirm('هتمسح كل المحادثات والملاحظات والذاكرة من الجهاز. متأكد؟')) return;
+    localStorage.removeItem(KEY);
+    location.reload();
+  });
+}
+
+function toggleRemoteFields() {
+  $('#remoteFields').hidden = state.settings.engine !== 'remote';
+}
+
+/* ============ التحكم في الواجهة ============ */
+function autoGrow() {
+  el.input.style.height = 'auto';
+  el.input.style.height = Math.min(132, el.input.scrollHeight) + 'px';
+}
+function updateSendState() {
+  const empty = !el.input.value.trim();
+  el.send.disabled = empty;
+}
+
+el.input.addEventListener('input', () => { autoGrow(); updateSendState(); });
+el.input.addEventListener('keydown', ev => {
+  if (ev.key === 'Enter' && !ev.shiftKey && !ev.isComposing) {
+    ev.preventDefault();
+    el.composer.requestSubmit();
+  }
+});
+el.composer.addEventListener('submit', ev => {
+  ev.preventDefault();
+  const text = el.input.value.trim();
+  if (!text) return;
+  if (engineBusy) { stopRequested = true; return; }
+  el.input.value = '';
+  autoGrow();
+  updateSendState();
+  engineBusy = true;
+  sendMessage(text).finally(() => { engineBusy = false; updateSendState(); });
+});
+
+el.mic.addEventListener('click', startMic);
+$('#btnDrawer').addEventListener('click', openDrawer);
+$('#btnDrawerClose').addEventListener('click', closeDrawer);
+el.scrim.addEventListener('click', closeDrawer);
+$('#btnNewChat').addEventListener('click', newChat);
+document.querySelectorAll('.tab').forEach(tab => {
+  tab.addEventListener('click', () => {
+    document.querySelectorAll('.tab').forEach(t => t.classList.toggle('is-on', t === tab));
+    document.querySelectorAll('.pane').forEach(p => p.classList.toggle('is-on', p.dataset.pane === tab.dataset.tab));
+  });
+});
+$('#btnSettings').addEventListener('click', () => el.dlgSettings.showModal());
+$('#btnTools').addEventListener('click', () => { renderTools(); el.dlgTools.showModal(); });
+document.querySelectorAll('#suggest .suggest-card').forEach(card => {
+  card.addEventListener('click', () => {
+    el.input.value = card.dataset.prompt || '';
+    autoGrow(); updateSendState(); el.input.focus();
+  });
+});
+el.btnLoad.addEventListener('click', async () => {
+  try {
+    state.settings.engine = 'local'; save();
+    await ensureLocalEngine();
+  } catch (e) {
+    el.progress.hidden = true;
+    setEngineCard('المحرك المحلي مش متاح', (e && e.message ? e.message : '') + ' تقدر تستخدم السحابي بمفتاحك من الإعدادات.', '');
+  }
+});
+el.btnAlt.addEventListener('click', () => {
+  state.settings.engine = 'remote'; save();
+  bindSettings();
+  el.dlgSettings.showModal();
+});
+$('#btnRunTool').addEventListener('click', () => {
+  const id = $('#toolPick').value;
+  const input = $('#toolInput').value;
+  const res = skills.run(id, input);
+  const out = $('#toolOut');
+  out.hidden = false;
+  out.textContent = (res.ok ? '✓ ' : '✕ ') + res.text;
+});
+
+/* ============ البداية ============ */
+bindSettings();
+renderThread();
+renderChats();
+updateSendState();
+if (state.settings.engine === 'remote' && state.settings.apiKey) { try { ensureRemoteEngine(); } catch (e) {} }
+
+// تحميل الموديل تلقائيًا لو المتصفح بيدعم WebGPU
+(async () => {
+  const s = await LocalEngine.supported();
+  if (s.ok) {
+    setEngineCard('المحرك المحلي جاهز للتحميل', 'اضغط «حمّل المحرك» وخلّي الصفحة مفتوحة لحد ما يخلص. بعد كده كل حاجة بتشتغل على جهازك.', '');
+    setChip('جاهز للتحميل', false);
+  } else {
+    setEngineCard('المتصفح ده مش بيدعم WebGPU', s.reason + ' استخدم Chrome حديث، أو شغّل المحرك السحابي بمفتاحك.', '');
+    setChip('مش متاح', false);
+  }
+})();
