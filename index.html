@@ -178,6 +178,10 @@
           <select id="setModel"></select>
         </label>
         <div class="field-col" id="remoteFields" hidden>
+          <div class="presets">
+            <button type="button" class="btn btn-ghost" data-preset="groq">Groq — مفتاح مجاني</button>
+            <button type="button" class="btn btn-ghost" data-preset="openrouter">OpenRouter — مفتاح مجاني</button>
+          </div>
           <label class="field">
             <span>عنوان الـAPI</span>
             <input id="setApiBase" type="url" placeholder="https://api.openai.com/v1" spellcheck="false">
@@ -190,7 +194,19 @@
             <span>اسم الموديل</span>
             <input id="setApiModel" type="text" placeholder="gpt-4o-mini" spellcheck="false">
           </label>
-          <p class="hint">المفتاح بيتخزن على جهازك بس، ومش بيتبعت لأي مكان غير السيرفر اللي كتبته.</p>
+          <button type="button" class="btn btn-primary" id="btnTestRemote">اختبر الاتصال</button>
+          <p class="hint" id="remoteTestOut" hidden></p>
+          <details class="keyhelp">
+            <summary>إزاي أجيب مفتاح مجاني في دقيقة؟</summary>
+            <ol class="steps">
+              <li>افتح صفحة المفاتيح بتاعة المزود من اللينك اللي تحت.</li>
+              <li>اعمل حساب (تسجيل بجوجل أو إيميل) — من غير كارت دفع.</li>
+              <li>اضغط «Create API Key» وانسخ المفتاح اللي هيظهر (بيظهر مرة واحدة).</li>
+              <li>ارجع هنا، الصقه في خانة «المفتاح»، واضغط «اختبر الاتصال».</li>
+            </ol>
+            <p class="hint"><a href="https://console.groq.com/keys" target="_blank" rel="noopener">مفاتيح Groq</a> · <a href="https://openrouter.ai/keys" target="_blank" rel="noopener">مفاتيح OpenRouter</a></p>
+          </details>
+          <p class="hint">المفتاح بيتخزن على جهازك بس (localStorage)، ومش بيتبعت لأي مكان غير السيرفر اللي مكتوب فوق. مفيش مفتاح مكتوب في كود الموقع.</p>
         </div>
       </fieldset>
 
