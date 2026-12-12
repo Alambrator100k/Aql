@@ -1,35 +1,35 @@
-import { MODELS, LocalEngine, RemoteEngine } from './engines.js?v=0413u';
-import { createSkills } from './skills.js?v=0413u';
-import { detectSkill, fallbackReply } from './router.js?v=0413u';
+import { MODELS, LocalEngine, RemoteEngine } from './engines.js?v=0413v';
+import { createSkills } from './skills.js?v=0413v';
+import { detectSkill, fallbackReply, scanUrl } from './router.js?v=0413v';
 import {
   KEY_PROVIDERS, provider as keyProvider, maskKey, validateEntry, makeEntry,
   upsertKey, removeKey, keysByScope, activeKey, describeActive, engineConfigFromKey, testKey, resolveEngine, modelsFor
-} from './keys.js?v=0413u';
-import { SHARED_PROXY_URL, SHARED_MODEL, SITES, SCAN_SERVICES } from './config.js?v=0413u';
-import { buildCatalog, findEntry, defaultEntry, enginePlan, canAnswer } from './catalog.js?v=0413u';
-import { PROMPTS, PROMPT_CATEGORIES, searchPrompts } from './prompts.js?v=0413u';
-import { imageRequestBody, imageError, fileNameFor, imageIntent, IMAGE_MODELS, IMAGE_SIZES, sizeOf } from './images.js?v=0413u';
-import { proofFor } from './proof.js?v=0413u';
+} from './keys.js?v=0413v';
+import { SHARED_PROXY_URL, SHARED_MODEL, SITES, SCAN_SERVICES } from './config.js?v=0413v';
+import { buildCatalog, findEntry, defaultEntry, enginePlan, canAnswer } from './catalog.js?v=0413v';
+import { PROMPTS, PROMPT_CATEGORIES, searchPrompts } from './prompts.js?v=0413v';
+import { imageRequestBody, imageError, fileNameFor, imageIntent, IMAGE_MODELS, IMAGE_SIZES, sizeOf } from './images.js?v=0413v';
+import { proofFor } from './proof.js?v=0413v';
 // المكتبة اختيارية في التحميل: لو الملف مش منشور، الصفحة كلها تفضل شغالة.
-const libMod = await import('./library.js?v=0413u').catch(() => null);
+const libMod = await import('./library.js?v=0413v').catch(() => null);
 const loadLibrary = libMod ? libMod.loadLibrary : async () => ({ skills: [], animations: [], prompts: [], ok: false, errors: ['library-unavailable'] });
 const buildIndex = libMod ? libMod.buildIndex : () => [];
 const libSearch = libMod ? libMod.search : () => [];
 const kindLabel = libMod ? libMod.kindLabel : () => '';
 const codeItem = libMod ? libMod.codeItem : () => null;
 const itemLink = libMod ? libMod.itemLink : () => '';
-import { buildChain, nextCandidate, shouldRetry, failureLine } from './fallback.js?v=0413u';
-import { crewReviewPrompt, pickReviewer, crewSummary, crewHeadline } from './crew.js?v=0413u';
+import { buildChain, nextCandidate, shouldRetry, failureLine } from './fallback.js?v=0413v';
+import { crewReviewPrompt, pickReviewer, crewSummary, crewHeadline } from './crew.js?v=0413v';
 // ملف الفريق بيتحمّل بشكل اختياري: لو مش منشور، الصفحة كلها تفضل شغالة عادي.
-const teamMod = await import('./team.js?v=0413u').catch(() => null);
+const teamMod = await import('./team.js?v=0413v').catch(() => null);
 const TEAM_STEPS = teamMod ? teamMod.TEAM_STEPS : [];
 const unlockTeamApi = teamMod ? teamMod.unlockTeam : async () => ({ ok: false });
 const pickThree = teamMod ? teamMod.pickThree : () => [];
 const draftMessages = teamMod ? teamMod.draftMessages : () => [];
 const critiqueMessages = teamMod ? teamMod.critiqueMessages : () => [];
 const reviewMessages = teamMod ? teamMod.reviewMessages : () => [];
-import { isConfigured, applyProvider } from './remote.js?v=0413u';
-import { VERSIONS, CURRENT_VERSION } from './changelog.js?v=0413u';
+import { isConfigured, applyProvider } from './remote.js?v=0413v';
+import { VERSIONS, CURRENT_VERSION } from './changelog.js?v=0413v';
 
 /* ============ التخزين ============ */
 const KEY = 'aql.v1';
@@ -735,7 +735,7 @@ async function sendMessage(text) {
     addMessageNode('user', text, ts1);
     save();
     const target = linkMatch[1];
-    scanMessageNode(target, 'url', 'فحص اللينك: ' + target);
+    scanMessageNode(target, 'url', 'خدمات الفحص على نفس اللينك:', scanUrl(target, { sites: SITES }));
     return;
   }
   if (/(افحص|فحص|سكان|scan)\s+(ملف|صوره|صورة|image|file)/i.test(text)) {
@@ -1626,9 +1626,27 @@ function scanTargets(kind, target) {
   });
 }
 
-function scanMessageNode(subject, kind, noteText) {
+function scanMessageNode(subject, kind, noteText, scan) {
   const node = addMessageNode('bot', '', Date.now());
   const body = node.querySelector('.msg-body');
+  if (scan) {
+    const verdict = document.createElement('p');
+    verdict.innerHTML = '<strong>' + escapeHtml(scan.verdict) + '</strong>';
+    verdict.style.margin = '0 0 6px';
+    body.appendChild(verdict);
+    const why = document.createElement('ul');
+    why.style.cssText = 'margin:0 0 8px;padding-inline-start:18px;font-size:.82rem;line-height:1.8;color:var(--txt-2)';
+    for (const r of scan.reasons) {
+      const li = document.createElement('li');
+      li.textContent = r;
+      why.appendChild(li);
+    }
+    body.appendChild(why);
+    const basis = document.createElement('p');
+    basis.className = 'hint';
+    basis.textContent = 'الحكم ده من قواعد محلية على شكل اللينك (شفافية كاملة، من غير أي خدمة خارجية). الفحص بالخدمات تحت هو اللي بيقول كلام نهائي.';
+    body.appendChild(basis);
+  }
   const head = document.createElement('p');
   head.textContent = noteText;
   body.appendChild(head);
