@@ -49,3 +49,43 @@ export function detectSkill(text) {
 
   return null;
 }
+
+/* ---------- رد بديل لما مفيش محرك ---------- */
+
+const GREETING = /^(?:السلام|سلام|مرحب|أهل|اهل|هاي|هلا|hi|hello|hey|صباح|مساء|إزي|ازي|عامل|إيه الأخبار)/i;
+
+export function isGreeting(text) {
+  return GREETING.test(String(text || '').trim());
+}
+
+// بيرجّع نص الرد لما مفيش محرك جاهز. الحالة كلها بتتبعت كمدخلات عشان الدالة تفضل نقية وتتختبر.
+export function fallbackReply({
+  text = '',
+  engineKind = 'local',
+  engineReady = false,
+  remoteConfigured = false,
+  localSupported = true
+} = {}) {
+  const out = [];
+  if (isGreeting(text)) out.push('وعليكم السلام ورحمة الله. أهلاً بيك في عقل.');
+  if (!engineReady) {
+    if (engineKind === 'remote') {
+      out.push(remoteConfigured
+        ? 'المحرك السحابي مش جاهز دلوقتي — راجع العنوان والمفتاح في الإعدادات.'
+        : 'انت مختار المحرك السحابي، وبياناته لسه ناقصة (العنوان والمفتاح واسم الموديل). كمّلها من الإعدادات، أو ارجع للمحرك المحلي من فوق.');
+    } else if (!localSupported) {
+      out.push('المحرك المحلي مش مدعوم في المتصفح ده، فمش هقدر أرد على الكلام العادي هنا. لو فتحت اللينك في Chrome حديث ممكن يشتغل.');
+    } else {
+      out.push('المحرك المحلي لسه مش محمّل، فمش هقدر أرد على الكلام العادي. اضغط «حمّل المحرك» فوق — تحميل مرة واحدة وبعدها بيشتغل على جهازك.');
+    }
+  }
+  out.push('');
+  out.push('وفي كل الأحوال المهارات شغالة فورًا من غير موديل، جرّب:');
+  out.push('- `1250*8+300`');
+  out.push('- `2026-12-12 to 2027-01-15`');
+  out.push('- `12 km to mile`');
+  out.push('- `#e6c076`');
+  out.push('- `https://example.com/login?u=a@b`');
+  out.push('- `كلمة سر 20`');
+  return out.join('\n');
+}
