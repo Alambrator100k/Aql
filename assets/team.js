@@ -13,6 +13,7 @@ export async function unlockTeam(base, password, proofFor, fetchImpl = globalThi
   const proof = proofFor ? await proofFor(base) : null;
   const res = await fetchImpl(origin + '/v1/team/unlock', {
     method: 'POST',
+    signal: AbortSignal.timeout(12000),
     headers: { 'Content-Type': 'application/json', ...(proof ? { 'X-Aql-Proof': proof } : {}) },
     body: JSON.stringify({ password: String(password) })
   });
