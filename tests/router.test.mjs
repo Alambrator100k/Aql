@@ -86,3 +86,51 @@ test('كل نتيجة من الراوتر ليها مهارة موجودة فع�
     assert.ok(sk.has(hit.id), 'مهارة مش موجودة: ' + hit.id);
   }
 });
+
+/* ---------- الرد البديل لما مفيش محرك ---------- */
+import { fallbackReply, isGreeting } from '../assets/router.js';
+
+test('التحية بتتعرف', () => {
+  assert.equal(isGreeting('السلام عليكم'), true);
+  assert.equal(isGreeting('مرحبا'), true);
+  assert.equal(isGreeting('ازيك'), true);
+  assert.equal(isGreeting('احسب 2+2'), false);
+});
+
+test('تحية ومحرك مش محمّل: ترحيب + طلب تحميل + مهارات، بدون أي ذكر للسيرفر', () => {
+  const r = fallbackReply({ text: 'السلام عليكم', engineKind: 'local', engineReady: false, localSupported: true });
+  assert.match(r, /وعليكم السلام/);
+  assert.match(r, /حمّل المحرك/);
+  assert.match(r, /12 km to mile/);
+  assert.equal(/السيرفر|المفتاح|العنوان/.test(r), false, 'الرد بيطلب بيانات سيرفر والمستخدم مختارش السحابي');
+});
+
+test('كلام عادي ومحرك مش محمّل: مفيش ترحيب، بس طلب تحميل ومهارات', () => {
+  const r = fallbackReply({ text: 'اشرحلي يعني إيه ذكاء اصطناعي', engineKind: 'local', engineReady: false, localSupported: true });
+  assert.equal(/وعليكم السلام/.test(r), false);
+  assert.match(r, /حمّل المحرك/);
+  assert.match(r, /كلمة سر 20/);
+});
+
+test('متصفح مش داعم: بيقول كده ويفضل يعرض المهارات', () => {
+  const r = fallbackReply({ text: 'مرحبا', engineKind: 'local', engineReady: false, localSupported: false });
+  assert.match(r, /مش مدعوم/);
+  assert.match(r, /Chrome/);
+  assert.equal(/السيرفر|المفتاح/.test(r), false);
+});
+
+test('السحابي المختار وبياناته ناقصة: هنا بس بيتكلم عن الإعدادات', () => {
+  const r = fallbackReply({ text: 'مرحبا', engineKind: 'remote', engineReady: false, remoteConfigured: false });
+  assert.match(r, /بياناته لسه ناقصة/);
+  assert.match(r, /الإعدادات/);
+});
+
+test('السحابي مكتمل بس مش جاهز: رسالة مختلفة', () => {
+  const r = fallbackReply({ text: 'مرحبا', engineKind: 'remote', engineReady: false, remoteConfigured: true });
+  assert.match(r, /مش جاهز دلوقتي/);
+});
+
+test('لو المحرك جاهز مفيش رد بديل', () => {
+  const r = fallbackReply({ text: 'السلام عليكم', engineKind: 'local', engineReady: true });
+  assert.equal(/حمّل المحرك/.test(r), false);
+});
