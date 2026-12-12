@@ -1,4 +1,4 @@
-import { proofFor } from './proof.js?v=0412c';
+import { proofFor } from './proof.js?v=0412d';
 
 // محركات عقل — محلي على الجهاز (WebGPU عبر WebLLM) أو سيرفر بمفتاحك (OpenAI-compatible).
 

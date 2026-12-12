@@ -2,7 +2,7 @@
 // كل مفتاح بيفضل على جهاز المستخدم في localStorage. مفيش مفتاح بيدخل المستودع.
 
 import { PROVIDERS as CATALOG } from './remote.js';
-import { proofFor } from './proof.js?v=0412c';
+import { proofFor } from './proof.js?v=0412d';
 
 function fromCatalog(id, name) {
   const p = CATALOG.find(x => x.id === id);
