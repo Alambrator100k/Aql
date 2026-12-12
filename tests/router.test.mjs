@@ -146,3 +146,53 @@ test('المهارات الجديدة بتتوجّه صح', () => {
   assert.equal(id('MCMLXXXVII'), 'roman');
   assert.equal(id('1987'), null, 'الرقم العادي مش روماني');
 });
+
+test('فحص اللينك: لينك نضيف مفيش عليه علامات', async () => {
+  const { scanUrl } = await import('../assets/router.js');
+  const r = scanUrl('https://example.com/about');
+  assert.equal(r.level, 0);
+  assert.ok(r.verdict.includes('مفيش علامات'));
+  assert.ok(r.reasons.length >= 1);
+});
+
+test('فحص اللينك: http وامتداد خطر وIP بيزودوا الخطر', async () => {
+  const { scanUrl } = await import('../assets/router.js');
+  assert.ok(scanUrl('http://example.com').score >= 2);
+  assert.ok(scanUrl('https://site.zip/login').level >= 2);
+  assert.ok(scanUrl('http://192.168.1.1/verify').level >= 2);
+});
+
+test('فحص اللينك: انتحال علامة معروفة', async () => {
+  const { scanUrl } = await import('../assets/router.js');
+  const r = scanUrl('https://paypal-secure-login.top/verify');
+  assert.equal(r.level, 3);
+  assert.ok(r.reasons.some(x => x.includes('انتحال') || x.includes('paypal')));
+});
+
+test('فحص اللينك: تشابه مع مواقع أيمن نفسه', async () => {
+  const { scanUrl } = await import('../assets/router.js');
+  const sites = [{ name: 'كشكولي', url: 'https://alambrator100k.github.io/Mohammed-Fare/' }];
+  const r = scanUrl('https://alambrator100k.github.io/Mohammed-Fare/login', { sites });
+  assert.ok(r.reasons.some(x => x.includes('كلمة') || x.includes('login')) || r.level >= 1);
+});
+
+test('فحص اللينك: homoglyph وpunycode', async () => {
+  const { scanUrl, deHomoglyph, levenshtein } = await import('../assets/router.js');
+  assert.equal(deHomoglyph('g00gle'), 'google');
+  assert.equal(levenshtein('gogle', 'google'), 1);
+  const r = scanUrl('https://xn--pypal-4ve.com/');
+  assert.ok(r.level >= 2);
+  assert.ok(r.reasons.some(x => x.includes('punycode') || x.includes('انتحال')));
+});
+
+test('فحص اللينك: علامة @ في اللينك', async () => {
+  const { scanUrl } = await import('../assets/router.js');
+  const r = scanUrl('https://user@evil.example.com/');
+  assert.ok(r.reasons.some(x => x.includes('@')));
+});
+
+test('فحص اللينك: لينك غلط بيرجع حكم مفهوم', async () => {
+  const { scanUrl } = await import('../assets/router.js');
+  const r = scanUrl('مش لينك');
+  assert.ok(r.verdict.includes('مش صالح'));
+});
