@@ -27,12 +27,15 @@ export const PROVIDERS = {
   gemini: {
     base: 'https://generativelanguage.googleapis.com/v1beta/openai',
     env: 'GEMINI_API_KEY',
-    models: ['gemini-3.8-flash', 'gemini-3.5-flash-lite', 'gemini-2.5-flash']
+    // gemini-2.5-flash اتشال: المزود رد 404 «no longer available to new users».
+    models: ['gemini-3.8-flash', 'gemini-3.5-flash-lite']
   },
   openrouter: {
     base: 'https://openrouter.ai/api/v1',
     env: 'OPENROUTER_API_KEY',
-    models: ['meta-llama/llama-3.3-70b-instruct:free', 'google/gemini-2.0-flash-exp:free']
+    // الاتنين اللي كانوا هنا ميتين عند المزود، ومفيش سلَغ مجاني متأكد منه لحد دلوقتي،
+    // فالقايمة فاضية لحد ما نلاقي واحد يرد فعلًا ونتأكد منه بطلب حقيقي.
+    models: []
   },
   cohere: {
     base: 'https://api.cohere.ai/compatibility/v1',
