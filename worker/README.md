@@ -49,7 +49,7 @@ CORS مش تحقق — أي حد يقدر يزوّر هيدر Origin من بره
    حط الـid اللي هيطلع في `wrangler.toml` مكان `<KV_NAMESPACE_ID>`.
 4. حط المفاتيح (واحد واحد؛ الصق المفتاح لما يطلبه):
    ```bash
-   wrangler secret put GROQ_API_KEY
+   wrangler secret put GROQ_API_KEYS   # "key1,key2,key3" — أكتر من مفتاح للمزود الواحد
    wrangler secret put GEMINI_API_KEY
    wrangler secret put OPENROUTER_API_KEY
    wrangler secret put COHERE_API_KEY
@@ -70,6 +70,12 @@ CORS مش تحقق — أي حد يقدر يزوّر هيدر Origin من بره
    ```
    وبعدها أي حد يفتح الموقع هيشتغل عنده من غير أي مفتاح.
 8. راجع الحدود في `wrangler.toml` قبل النشر (الحصص والـdifficulty).
+
+## أكتر من مفتاح للمزود
+
+بدل مفتاح واحد، حط قايمة مفصولة بفواصل في `GROQ_API_KEYS` (وكذلك `GEMINI_API_KEYS` وهكذا).
+البروكسي بيدوّر على أول مفتاح لسه فيه رصيد النهاردة، وكل مفتاح ليه حصته اليومية لوحده (`PER_KEY_DAILY`).
+مفيش مفتاح بيظهر في الصفحة ولا في أي رد ولا في `/health` (بيرجّع عدد المفاتيح بس).
 
 ## حاجات أمنية متعمّدة
 

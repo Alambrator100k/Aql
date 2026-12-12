@@ -161,7 +161,7 @@ test('حصة المزود اليومية خلصت: 429 برسالة واضحة',
   const proof = await proofHeader(env);
   const res = await worker.fetch(chatRequest({ proof }), env);
   assert.equal(res.status, 429);
-  assert.match((await res.json()).error.message, /حد الاستخدام اليومي للمزود/);
+  assert.match((await res.json()).error.message, /خلص حد الاستخدام اليومي/);
 });
 
 test('الحصة الكلية خلصت: 429', async () => {
@@ -199,4 +199,49 @@ test('pickProvider وallowedModels', () => {
   assert.equal(pickProvider('groq/openai/gpt-oss-20b').id, 'groq');
   assert.equal(pickProvider('nope/x').id, null);
   assert.ok(allowedModels().length >= 8);
+});
+
+/* ---------- مفاتيح مشتركة متعددة ---------- */
+test('keysFor: قايمة مفاتيح مفصولة بفواصل أو مفتاح واحد', async () => {
+  const { keysFor } = await import('../worker/worker.js');
+  const def = { env: 'GROQ_API_KEY' };
+  assert.deepEqual(keysFor({ GROQ_API_KEYS: ' a , b ,c ' }, def), ['a', 'b', 'c']);
+  assert.deepEqual(keysFor({ GROQ_API_KEY: 'solo' }, def), ['solo']);
+  assert.deepEqual(keysFor({}, def), []);
+});
+
+test('مفاتيح متعددة: لما مفتاح يخلص رصيده البروكسي بيستخدم اللي بعده', async () => {
+  const env = makeEnv({ GROQ_API_KEYS: 'key-one,key-two', PER_KEY_DAILY: '1' });
+  const seen = [];
+  globalThis.fetch = async (url, init) => {
+    seen.push(init.headers.Authorization);
+    return new Response('{"choices":[{"message":{"content":"ok"}}]}', { status: 200 });
+  };
+  const p1 = await proofHeader(env);
+  assert.equal((await worker.fetch(chatRequest({ proof: p1 }), env)).status, 200);
+  const p2 = await proofHeader(env);
+  assert.equal((await worker.fetch(chatRequest({ proof: p2 }), env)).status, 200);
+  assert.deepEqual(seen, ['Bearer key-one', 'Bearer key-two']);
+  const p3 = await proofHeader(env);
+  const res = await worker.fetch(chatRequest({ proof: p3 }), env);
+  assert.equal(res.status, 429);
+  assert.match((await res.json()).error.message, /كل مفاتيح/);
+});
+
+test('الرد مش بيحتوي أي مفتاح', async () => {
+  const env = makeEnv({ GROQ_API_KEYS: 'secret-a,secret-b' });
+  globalThis.fetch = async () => new Response('{"choices":[{"message":{"content":"تمام"}}]}', { status: 200 });
+  const proof = await proofHeader(env);
+  const res = await worker.fetch(chatRequest({ proof }), env);
+  const text = await res.text();
+  assert.equal(/secret-a|secret-b/.test(text), false);
+  assert.equal(text.includes('GROQ_API_KEY'), false);
+});
+
+test('/health بيعرض عدد المفاتيح لكل مزود من غير ما يعرضها', async () => {
+  const env = makeEnv({ GROQ_API_KEYS: 'x,y,z' });
+  const res = await worker.fetch(new Request('https://p.example/health', { headers: { Origin: ORIGIN } }), env);
+  const body = await res.json();
+  assert.equal(body.keyCounts.groq, 3);
+  assert.equal(JSON.stringify(body).includes('x,y,z'), false);
 });
