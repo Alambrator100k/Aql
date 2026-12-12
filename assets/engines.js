@@ -1,4 +1,4 @@
-import { proofFor } from './proof.js?v=0412d';
+import { proofFor } from './proof.js?v=0414k';
 
 // محركات عقل — محلي على الجهاز (WebGPU عبر WebLLM) أو سيرفر بمفتاحك (OpenAI-compatible).
 
@@ -99,7 +99,7 @@ export class RemoteEngine {
     const proof = await proofFor(this.base);
     const res = await fetch(this.base + '/chat/completions', {
       method: 'POST',
-      signal: this.abort.signal,
+      signal: AbortSignal.any([this.abort.signal, AbortSignal.timeout(90000)]),
       headers: {
         'Content-Type': 'application/json',
         ...(this.key ? { 'Authorization': 'Bearer ' + this.key } : {}),
