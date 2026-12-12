@@ -1,6 +1,6 @@
 import { MODELS, LocalEngine, RemoteEngine } from './engines.js';
 import { createSkills } from './skills.js';
-import { detectSkill } from './router.js';
+import { detectSkill, fallbackReply } from './router.js';
 import { PROMPTS, PROMPT_CATEGORIES, searchPrompts } from './prompts.js';
 
 /* ============ التخزين ============ */
@@ -141,6 +141,7 @@ function mdToHtml(src) {
 let engine = null;
 let engineBusy = false;
 let stopRequested = false;
+let localSupport = { ok: true };
 
 function setChip(text, live) {
   el.chipText.textContent = text;
@@ -157,8 +158,8 @@ async function ensureLocalEngine() {
   if (engine && engine.kind === 'local' && engine.ready && engine.modelId === modelId) return engine;
   const support = await LocalEngine.supported();
   if (!support.ok) {
-    setEngineCard('المحرك المحلي مش متاح في المتصفح ده', support.reason + ' تقدر تشغّل المحرك السحابي بمفتاحك من الإعدادات.', '');
-    setChip('مش متاح', false);
+    setEngineCard('المحرك المحلي مش مدعوم في المتصفح ده', support.reason + ' كل المهارات شغالة عادي من غير موديل.', '');
+    setChip('وضع المهارات', true);
     throw new Error(support.reason);
   }
   const e = new LocalEngine();
@@ -329,30 +330,28 @@ async function sendMessage(text) {
   scrollBottom();
 
   const quick = deterministic(text);
-  if (!quick && state.settings.engine === 'local' && !(engine && engine.kind === 'local' && engine.ready)) {
-    const hint = [
-      'المحرك المحلي لسه مش محمّل، فمش هقدر أرد على الكلام العادي دلوقتي. اضغط «حمّل المحرك» فوق (تحميل مرة واحدة) وبعدها هرد على أي حاجة.',
-      '',
-      'وفي الوقت ده المهارات شغالة فورًا من غير موديل، جرّب واحدة من دول:',
-      '- `1250*8+300`',
-      '- `2026-12-12 to 2027-01-15`',
-      '- `12 km to mile`',
-      '- `#e6c076`',
-      '- `https://example.com/login?u=a@b`',
-      '- `كلمة سر 20`'
-    ].join('\n');
-    const bot = { role: 'assistant', content: hint, ts: Date.now() };
-    chat.messages.push(bot);
-    addMessageNode('bot', hint, bot.ts);
-    save(); renderChats(); scrollBottom();
-    return;
-  }
   if (quick) {
     const bot = { role: 'assistant', content: quick.reply, ts: Date.now(), tool: null };
     chat.messages.push(bot);
     addMessageNode('bot', quick.reply, bot.ts);
     save(); renderChats(); scrollBottom();
     if (state.settings.voiceOut) speak(quick.reply);
+    return;
+  }
+
+  const ready = !!(engine && engine.ready);
+  if (!ready) {
+    const reply = fallbackReply({
+      text,
+      engineKind: state.settings.engine,
+      engineReady: false,
+      remoteConfigured: !!(state.settings.apiBase && state.settings.apiKey && state.settings.apiModel),
+      localSupported: localSupport.ok
+    });
+    const bot = { role: 'assistant', content: reply, ts: Date.now(), tool: null };
+    chat.messages.push(bot);
+    addMessageNode('bot', reply, bot.ts);
+    save(); renderChats(); scrollBottom();
     return;
   }
 
@@ -717,7 +716,7 @@ el.btnLoad.addEventListener('click', async () => {
     await ensureLocalEngine();
   } catch (e) {
     el.progress.hidden = true;
-    setEngineCard('المحرك المحلي مش متاح', (e && e.message ? e.message : '') + ' تقدر تستخدم السحابي بمفتاحك من الإعدادات.', '');
+    setEngineCard('المحرك المحلي مش جاهز', (e && e.message ? e.message : '') + ' كل المهارات شغالة عادي من غير موديل.', '');
   }
 });
 el.btnAlt.addEventListener('click', () => {
@@ -744,11 +743,14 @@ if (state.settings.engine === 'remote' && state.settings.apiKey) { try { ensureR
 // تحميل الموديل تلقائيًا لو المتصفح بيدعم WebGPU
 (async () => {
   const s = await LocalEngine.supported();
+  localSupport = s;
   if (s.ok) {
     setEngineCard('المحرك المحلي جاهز للتحميل', 'اضغط «حمّل المحرك» وخلّي الصفحة مفتوحة لحد ما يخلص. بعد كده كل حاجة بتشتغل على جهازك.', '');
     setChip('جاهز للتحميل', false);
   } else {
-    setEngineCard('المتصفح ده مش بيدعم WebGPU', s.reason + ' استخدم Chrome حديث، أو شغّل المحرك السحابي بمفتاحك.', '');
-    setChip('مش متاح', false);
+    setEngineCard('المحرك المحلي مش مدعوم في المتصفح ده',
+      (s.reason || '') + ' كل المهارات شغالة عادي من غير موديل (حساب، تواريخ، لينك، ألوان، JSON). لو عايز المحرك: افتح اللينك في Chrome حديث، أو استخدم محرك بمفتاحك.', '');
+    setChip('وضع المهارات', true);
+    el.pill.textContent = 'مهارات محلية';
   }
 })();
