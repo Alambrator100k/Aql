@@ -53,8 +53,15 @@ export function findEntry(catalog = [], id) {
   return catalog.find(e => e.id === id) || null;
 }
 
-export function defaultEntry(catalog = []) {
-  return catalog.find(e => e.source === 'own') || catalog.find(e => e.source === 'proxy') || catalog[0] || null;
+// مفتاح المستخدم أولًا، وبعده الموديل الجاهز المتأكد منه (preferred)، وبعده أول جاهز.
+export function defaultEntry(catalog = [], preferred = '') {
+  const own = catalog.find(e => e.source === 'own');
+  if (own) return own;
+  if (preferred) {
+    const hit = catalog.find(e => e.model === preferred);
+    if (hit) return hit;
+  }
+  return catalog.find(e => e.source === 'proxy') || catalog[0] || null;
 }
 
 // تحويل مدخل من الكتالوج لإعداد محرك فعلي.
