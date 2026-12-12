@@ -2,14 +2,17 @@ name = "aql-proxy"
 main = "worker.js"
 compatibility_date = "2026-12-01"
 
-# رابط الموقع اللي مسموح له يستخدم البروكسي (مفصول بفواصل لو أكتر من واحد).
+# مطلوب: من غير KV البروكسي بيرفض يخدم (fail closed)، لأن العدّاد والتحديات بيتخزنوا فيه.
+[[kv_namespaces]]
+binding = "RATE_KV"
+id = "<KV_NAMESPACE_ID>"
+
 [vars]
 ALLOWED_ORIGINS = "https://alambrator100k.github.io"
-
-# اختياري: حد الطلبات لكل IP بالدقيقة بيتخزن هنا بدل الذاكرة.
-# [[kv_namespaces]]
-# binding = "RATE_KV"
-# id = "<KV_NAMESPACE_ID>"
+PROOF_DIFFICULTY = "4"
+PER_KEY_DAILY = "150"
+GLOBAL_DAILY = "800"
+PER_IP_MINUTE = "20"
 
 # المفاتيح بتتحط كـsecrets ومش بتتكتب هنا:
 #   wrangler secret put GROQ_API_KEY
