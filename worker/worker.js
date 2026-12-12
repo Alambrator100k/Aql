@@ -37,15 +37,50 @@ export const PROVIDERS = {
   openrouter: {
     base: 'https://openrouter.ai/api/v1',
     env: 'OPENROUTER_API_KEY',
-    // الاتنين اللي كانوا هنا ميتين عند المزود، ومفيش سلَغ مجاني متأكد منه لسه.
-    models: []
+    // السلَغات المجانية الحالية على OpenRouter (اتأكدنا منها من /api/v1/models يوم ١٢ ديسمبر ٢٠٢٦).
+    // أي سلَغ هنا لازم يتجرب بطلب حقيقي: القايمة بتتغير كل شوية.
+    models: [
+      'meta/muse-ember-1.1:free',
+      'nvidia/nemotron-3.5-super-vl:free',
+      'nvidia/nemotron-3-ultra-550b-a55b:free',
+      'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free',
+      'liquid/lfm-3-1.7b:free',
+      'recursive/flint-v1.1:free'
+    ]
   },
   cohere: {
     base: 'https://api.cohere.ai/compatibility/v1',
     env: 'COHERE_API_KEY',
     models: ['command-a-03-2025', 'command-r-plus-08-2024']
+  },
+  // Workers AI على نفس حساب Cloudflare (خطة مجانية: 10,000 Neuron في اليوم).
+  // مش محتاج مفتاح: بيتكلم مع الـAI binding مباشرة، فالكتالوج هنا هو أكبر حاجة مجانية عندنا.
+  cf: {
+    base: 'workers-ai',
+    env: 'CF_AI_BINDING',
+    models: [
+      '@cf/openai/gpt-oss-120b',
+      '@cf/openai/gpt-oss-20b',
+      '@cf/meta/llama-3.3-70b-instruct-fp8-fast',
+      '@cf/meta/llama-4-scout-17b-16e-instruct',
+      '@cf/qwen/qwen2.5-coder-32b-instruct',
+      '@cf/qwen/qwen3.8-27b',
+      '@cf/ibm-granite/granite-4.0-h-micro',
+      '@cf/mistralai/mistral-small-3.1-24b-instruct'
+    ]
   }
 };
+
+// موديلات بتشوف الصور: البوابة بتقفلها على مزودها (شوف منطق pin تحت).
+// لازم تتحدّث يدويًا لما نضيف موديل جديد بيشوف.
+export const VISION_MODELS = [
+  'gemini/gemini-3.8-flash',
+  'gemini/gemini-3.5-flash-lite',
+  'cf/@cf/mistralai/mistral-small-3.1-24b-instruct',
+  'openrouter/meta/muse-ember-1.1:free',
+  'openrouter/nvidia/nemotron-3.5-super-vl:free',
+  'openrouter/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free'
+];
 
 // ---- توليد الصور: Workers AI على الخطة المجانية (10,000 Neuron في اليوم، بتترجع 00:00 UTC) ----
 // flux-1-schnell هو الأرخص والأحسن: 4.8 نيون للـ512x512 tile + 9.6 لكل خطوة (الصورة 1024x1024 = 4 tiles).
@@ -69,10 +104,11 @@ const ASPECTS = {
 // بدل ما الرسالة تقف. الرد بيرجع بهيدر X-Aql-Model-Used عشان يبان مين اللي رد فعلًا،
 // وأي حد يقدر يقفلها بـ {"fallback": false} في جسم الطلب.
 const FALLBACKS = {
-  groq: ['gemini/gemini-3.5-flash-lite', 'cohere/command-a-03-2025'],
-  gemini: ['groq/openai/gpt-oss-20b', 'cohere/command-a-03-2025'],
-  cohere: ['groq/openai/gpt-oss-20b', 'gemini/gemini-3.5-flash-lite'],
-  openrouter: ['groq/openai/gpt-oss-20b']
+  groq: ['gemini/gemini-3.5-flash-lite', 'cf/@cf/meta/llama-3.3-70b-instruct-fp8-fast'],
+  gemini: ['groq/openai/gpt-oss-20b', 'cf/@cf/meta/llama-3.3-70b-instruct-fp8-fast'],
+  cohere: ['groq/openai/gpt-oss-20b', 'cf/@cf/meta/llama-3.3-70b-instruct-fp8-fast'],
+  openrouter: ['groq/openai/gpt-oss-20b', 'cf/@cf/meta/llama-3.3-70b-instruct-fp8-fast'],
+  cf: ['groq/openai/gpt-oss-20b']
 };
 
 // حقول بتاعتنا إحنا (البروكسي) مش بتاعة المزود: لازم تتشال قبل ما الطلب يطلع بره.
@@ -116,6 +152,8 @@ const CHALLENGE_TTL = 120;
 
 // مفاتيح متعددة لكل مزود: GROQ_API_KEYS="k1,k2,k3" أو مفتاح واحد في GROQ_API_KEY
 export function keysFor(env, def) {
+  // Workers AI مش مزود HTTP: مفيش مفتاح، فيه binding. بنعامله كأنه مفتاح واحد ثابت.
+  if (def.env === 'CF_AI_BINDING') return env.AI ? ['binding'] : [];
   const csv = env[def.env + 'S'];
   const raw = csv || env[def.env] || '';
   return String(raw).split(',').map(x => x.trim()).filter(Boolean);
@@ -735,7 +773,154 @@ function ipMinuteBump(env, ip, limit) {
   return { ok: used <= limit, used };
 }
 
+// ---- Workers AI: نفس صيغة OpenAI من بره، بس بينا وبين Cloudflare binding ----
+function dataUrlBytes(u) {
+  const s = String(u || '');
+  const i = s.indexOf(',');
+  if (!s.startsWith('data:') || i === -1) return null;
+  try {
+    const bin = atob(s.slice(i + 1));
+    const out = new Array(bin.length);
+    for (let j = 0; j < bin.length; j++) out[j] = bin.charCodeAt(j);
+    return out;
+  } catch (e) {
+    return null;
+  }
+}
+
+// الطلب اللي بيتبعت لـWorkers AI: رسايل، وصورة كـبايتس لو موجودة
+function cfParams(payload) {
+  const msgs = (Array.isArray(payload.messages) ? payload.messages : []).map(m => {
+    if (typeof m.content === 'string') return { role: m.role, content: m.content };
+    const parts = [];
+    for (const p of (Array.isArray(m.content) ? m.content : [])) {
+      if (!p || typeof p !== 'object') continue;
+      if (p.type === 'text') parts.push({ type: 'text', text: String(p.text || '') });
+      else if (p.type === 'image_url' && p.image_url && p.image_url.url) {
+        // موديلات Workers AI الجديدة بتاخد image_url زي OpenAI بالظبط (data URL شغال)،
+        // مش صيغة {type:'image', image:[bytes]} القديمة — جربناها وردّت 5006.
+        const part = { type: 'image_url', image_url: { url: String(p.image_url.url) } };
+        if (p.image_url.detail) part.image_url.detail = p.image_url.detail;
+        parts.push(part);
+      } else if (p.type === 'image' && p.image) parts.push(p);
+    }
+    return { role: m.role, content: parts.length ? parts : String(m.content || '') };
+  });
+  const out = { messages: msgs };
+  for (const k of ['max_tokens', 'temperature', 'top_p', 'top_k', 'seed', 'response_format']) {
+    if (payload[k] != null) out[k] = payload[k];
+  }
+  return out;
+}
+
+function cfText(out) {
+  if (typeof out === 'string') return out;
+  if (!out || typeof out !== 'object') return '';
+  return String(out.response || out.result || '');
+}
+
+// ---- قايمة الموديلات المتحققة: بتتكتب على KV بعد أي رد ناجح أو self-check ----
+const VERIFIED_KEY = 'verified:v1';
+const VERIFIED_FLUSH_MS = 10 * 60 * 1000;
+
+async function loadVerified(env) {
+  const hot = hotState(env);
+  if (hot.verified) return hot.verified;
+  let m = {};
+  try {
+    const raw = await env.RATE_KV.get(VERIFIED_KEY);
+    m = raw ? (JSON.parse(raw) || {}) : {};
+  } catch (e) {
+    m = {};
+  }
+  hot.verified = m;
+  hot.verifiedFlush = 0;
+  return m;
+}
+
+async function saveVerified(env) {
+  const hot = hotState(env);
+  if (!hot.verified) return;
+  try {
+    // دمج مع اللي في KV مش استبدال: أكتر من isolate بيكتب، والاستبدال كان بيضيّع سجلات
+    let disk = {};
+    try { disk = JSON.parse((await env.RATE_KV.get(VERIFIED_KEY)) || '{}') || {}; } catch (e) { disk = {}; }
+    for (const [k, v] of Object.entries(hot.verified)) {
+      if (!disk[k] || (v.ts || 0) >= (disk[k].ts || 0)) disk[k] = v;
+    }
+    // نشيل أي موديل اتشال من الكتالوج، عشان القايمة ما تفضلش بتعرض موديل مش موجود
+    const live = new Set(allowedModels());
+    for (const k of Object.keys(disk)) if (!live.has(k)) delete disk[k];
+    hot.verified = disk;
+    await env.RATE_KV.put(VERIFIED_KEY, JSON.stringify(disk));
+    hot.verifiedFlush = Date.now();
+  } catch (e) {}
+}
+
+async function markVerified(env, id, ms) {
+  const m = await loadVerified(env);
+  const prev = m[id];
+  const now = Date.now();
+  m[id] = { ts: now, ms: Math.round(ms || 0) };
+  // بنكتب على KV لو الموديل ده لسه مش متسجل أو سجله قديم:
+  // كده القايمة بتفضل حديثة من غير ما نحرق حد الكتابة اليومي (1000 في اليوم)
+  const stale = !prev || (now - (prev.ts || 0)) > VERIFIED_FLUSH_MS;
+  if (stale) await saveVerified(env);
+}
+
+// طلب حقيقي واحد على موديل واحد، للمصادقة على إنه شغال
+async function probe(env, id) {
+  const { id: pid, def, model } = pickProvider(id);
+  if (!pid || !def) return { ok: false, status: 0, err: 'unknown provider' };
+  const t0 = Date.now();
+  const tiny = { messages: [{ role: 'user', content: 'Reply with the single word: ok' }], max_tokens: 64 };
+  try {
+    if (pid === 'cf') {
+      if (!env.AI) return { ok: false, status: 0, err: 'no AI binding' };
+      const out = await env.AI.run(model, tiny);
+      const txt = cfText(out).trim();
+      return txt ? { ok: true, ms: Date.now() - t0 } : { ok: false, status: 200, err: 'empty response' };
+    }
+    const keys = keysFor(env, def);
+    if (!keys.length) return { ok: false, status: 0, err: 'no key' };
+    const r = await fetch(def.base + '/chat/completions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + keys[0] },
+      body: JSON.stringify({ ...tiny, model, stream: false })
+    });
+    const t = await r.text();
+    if (r.status === 200) return { ok: true, ms: Date.now() - t0 };
+    return { ok: false, status: r.status, err: upstreamDetail(t).slice(0, 160) };
+  } catch (e) {
+    return { ok: false, status: 0, err: String((e && e.message) || e).slice(0, 160) };
+  }
+}
+
+// self-check: طلب واحد لكل موديل، بتوازي محدود وبسقف وقت
+async function verifyAll(env, budgetMs = 45000, conc = 4) {
+  const ids = allowedModels();
+  const deadline = Date.now() + budgetMs;
+  const out = [];
+  let i = 0;
+  const workers = Array.from({ length: Math.min(conc, ids.length) }, async () => {
+    while (i < ids.length) {
+      const id = ids[i++];
+      if (Date.now() > deadline) { out.push({ id, ok: false, skipped: true }); continue; }
+      const r = await probe(env, id);
+      if (r.ok) await markVerified(env, id, r.ms);
+      out.push({ id, ...r });
+    }
+  });
+  await Promise.all(workers);
+  await saveVerified(env);
+  return out.sort((a, b) => a.id.localeCompare(b.id));
+}
+
 export default {
+  // self-check يومي: طلب واحد لكل موديل، فالقايمة المتحققة ما تبُقاش قديمة في السكات
+  async scheduled(event, env, ctx) {
+    ctx.waitUntil(verifyAll(env, 240000, 3));
+  },
   async fetch(request, env) {
     const url = new URL(request.url);
     const allowed = String(env.ALLOWED_ORIGINS || DEFAULT_ORIGINS.join(','))
@@ -753,6 +938,19 @@ export default {
     }
 
     if (url.pathname === '/health') {
+      // قايمة الموديلات اللي ردّت رد حقيقي فعلًا (بعد آخر self-check أو آخر رد ناجح)
+      const ver = await loadVerified(env);
+      const vision = new Set(VISION_MODELS);
+      const verified = Object.entries(ver)
+        .map(([id, v]) => ({
+          id,
+          provider: id.slice(0, id.indexOf('/')),
+          model: id.slice(id.indexOf('/') + 1),
+          vision: vision.has(id),
+          lastOkAt: new Date(v.ts).toISOString(),
+          ms: v.ms || 0
+        }))
+        .sort((a, b) => a.id.localeCompare(b.id));
       return json({
         ok: true,
         service: 'aql-proxy',
@@ -767,7 +965,14 @@ export default {
         pinning: { imageAlwaysPins: true, field: 'pin' },
         providers: Object.keys(PROVIDERS).filter(k => keysFor(env, PROVIDERS[k]).length > 0),
         keyCounts: Object.fromEntries(Object.keys(PROVIDERS).map(k => [k, keysFor(env, PROVIDERS[k]).length])),
-        models: allowedModels()
+        models: allowedModels(),
+        vision: VISION_MODELS,
+        verified,
+        verifiedByProvider: verified.reduce((acc, v) => {
+          (acc[v.provider] = acc[v.provider] || []).push(v.model);
+          return acc;
+        }, {}),
+        verifiedAt: verified.length ? verified.map(v => v.lastOkAt).sort().slice(-1)[0] : null
       }, 200, cors);
     }
 
@@ -787,7 +992,8 @@ export default {
     }
 
     const isScan = url.pathname.startsWith('/v1/scan/') || url.pathname.startsWith('/scan/');
-    if (request.method !== 'POST' || (!isChat && !isImage && !isScan)) {
+    const isAdmin = url.pathname === '/v1/admin/verify';
+    if (request.method !== 'POST' || (!isChat && !isImage && !isScan && !isAdmin)) {
       return json({ error: { message: 'استخدم POST على /v1/chat/completions أو /v1/images أو /v1/scan/url أو /v1/scan/hash' } }, 404, cors);
     }
 
@@ -817,6 +1023,23 @@ export default {
     const rl = ipMinuteBump(env, ip, num(env.PER_IP_MINUTE, 20));
     if (!rl.ok) {
       return json({ error: { message: 'استنى دقيقة — وصلت لحد الطلبات من نفس الجهاز.' } }, 429, cors);
+    }
+
+    if (isAdmin) {
+      // self-check على الطلب: كلمة سر الفريق + تحدي PoW، عشان محدش يحرق النيونز
+      const expected = String(env.TEAM_PASSWORD_SHA256 || '').trim().toLowerCase();
+      if (!expected) return json({ error: { message: 'TEAM_PASSWORD_SHA256 ناقص، التحقق مش متاح.' } }, 503, cors);
+      const given = await sha256Hex(String(request.headers.get('X-Aql-Team') || ''));
+      if (!timingSafeEqual(given, expected)) return json({ error: { message: 'كلمة سر الفريق غلط.' } }, 403, cors);
+      const results = await verifyAll(env, 45000, 4);
+      const ok = results.filter(r => r.ok);
+      return json({
+        ok: true,
+        checked: results.length,
+        passed: ok.length,
+        failed: results.filter(r => !r.ok),
+        verified: ok.map(r => ({ id: r.id, ms: r.ms }))
+      }, 200, cors);
     }
 
     const text = await request.text();
@@ -925,7 +1148,30 @@ export default {
     const runOne = async (a) => {
       const slot = await hotBump(env, `q:key:${a.pid}:${a.index}:${day}`, perKeyLimit, 172800, st);
       if (!slot.ok) return { quota: true };
+      const t0 = Date.now();
       const payload = { ...upstreamBody, model: a.modelName, stream: false };
+
+      // Workers AI: مفيش HTTP، فيه binding. بنحوّل الرد لصيغة OpenAI عشان الواجهة ما تفرقش.
+      if (a.pid === 'cf') {
+        let out;
+        try {
+          out = await env.AI.run(a.modelName, cfParams(payload));
+        } catch (e) {
+          const msg = String((e && e.message) || e).replace(/\s+/g, ' ').slice(0, 240);
+          return { status: 502, body: JSON.stringify({ error: { message: 'Workers AI: ' + msg } }) };
+        }
+        if (out && out.choices) return { ok: true, body: JSON.stringify(out), a, ms: Date.now() - t0 };        const txt = cfText(out);
+        if (!txt) return { status: 502, body: JSON.stringify({ error: { message: 'Workers AI: رد فاضي من ' + a.modelName } }) };
+        const shaped = {
+          id: 'cf-' + Date.now().toString(36),
+          object: 'chat.completion',
+          model: a.modelName,
+          choices: [{ index: 0, message: { role: 'assistant', content: txt }, finish_reason: 'stop' }],
+          usage: (out && out.usage) || undefined
+        };
+        return { ok: true, body: JSON.stringify(shaped), a, ms: Date.now() - t0 };
+      }
+
       let upstream;
       try {
         upstream = await fetch(a.pdef.base + '/chat/completions', {
@@ -937,15 +1183,16 @@ export default {
         return { status: 502, body: JSON.stringify({ error: { message: 'مش قادر أوصل لمزود ' + a.pid } }) };
       }
       const out = await upstream.text();
-      if (upstream.status === 200) return { ok: true, body: out, a };
+      if (upstream.status === 200) return { ok: true, body: out, a, ms: Date.now() - t0 };
       if (upstream.status === 401 || upstream.status === 403) {
         // مفتاح مرفوض: منحاولش فيه تاني نص ساعة
         sick.set(a.fp, Date.now() + 30 * 60 * 1000);
         return { status: upstream.status, body: out };
       }
       if (upstream.status === 429) {
-        // المزود بيرفض مؤقتًا: نستريح منه دقيقة ونجرب اللي بعده
-        sick.set(a.fp, Date.now() + 60 * 1000);
+        // المزود بيرفض مؤقتًا (زحمة أو حصة دقيقة): منعلّمش المفتاح إنه باظ،
+        // لأن 429 بتيجي على موديل واحد بس غالبًا — ولو علّمناه كانت كل موديلات
+        // نفس المزود بتقف ٦٠ ثانية بعد أول 429.
         return { status: 429, body: out };
       }
       if (upstream.status >= 500) {
@@ -958,7 +1205,9 @@ export default {
       return { final: true, status: upstream.status, body: out };
     };
 
-    const success = (r, fallback) => {
+    const success = async (r, fallback) => {
+      // الموديل ده رد رد حقيقي: يتسجل في قايمة المتحقق منهم
+      await markVerified(env, r.a.pid + '/' + r.a.modelName, r.ms || 0);
       const headers = { ...baseHeaders(), 'X-Aql-Model-Used': r.a.pid + '/' + r.a.modelName };
       if (fallback) headers['X-Aql-Fallback'] = '1';
       if (pinned) headers['X-Aql-Pinned'] = '1';
