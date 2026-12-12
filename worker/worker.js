@@ -75,6 +75,41 @@ const FALLBACKS = {
   openrouter: ['groq/openai/gpt-oss-20b']
 };
 
+// حقول بتاعتنا إحنا (البروكسي) مش بتاعة المزود: لازم تتشال قبل ما الطلب يطلع بره.
+// ده اللي كان بيكسر طلبات الصور: حقل fallback كان بيوصل لـ Gemini فيرد 400.
+const PROXY_OWNED = ['user', 'fallback', 'pin', 'pinProvider', 'pin_provider', 'provider', 'aql', 'debug'];
+
+// هل الطلب فيه صورة؟ (صيغة OpenAI: content: [{type:'image_url'...}] وأي صيغة قريبة)
+function payloadHasImage(body) {
+  const msgs = Array.isArray(body && body.messages) ? body.messages : [];
+  for (const m of msgs) {
+    const c = m && m.content;
+    if (!Array.isArray(c)) continue;
+    for (const part of c) {
+      if (!part || typeof part !== 'object') continue;
+      const t = String(part.type || '');
+      if (t === 'image_url' || t === 'image' || t === 'input_image') return true;
+      if (part.image_url || part.image || part.inline_data || part.inlineData) return true;
+    }
+  }
+  return false;
+}
+
+// نص قصير من رد المزود عشان رسالة الخطأ تبقى مفيدة من غير ما ترجّع صفحة كاملة
+function upstreamDetail(raw) {
+  if (!raw) return '';
+  let m = '';
+  try {
+    const j = JSON.parse(raw);
+    const first = Array.isArray(j) ? j[0] : j;
+    m = (first && first.error && (first.error.message || first.error.status)) || (first && first.message) || '';
+  } catch (e) {
+    m = String(raw);
+  }
+  m = String(m).replace(/\s+/g, ' ').trim();
+  return m.length > 300 ? m.slice(0, 300) + '...' : m;
+}
+
 const DEFAULT_ORIGINS = ['https://alambrator100k.github.io'];
 const MAX_BODY_BYTES = 64 * 1024;
 const CHALLENGE_TTL = 120;
@@ -729,6 +764,7 @@ export default {
           imageDaily: num(env.IMAGE_DAILY, 40)
         },
         images: { enabled: !!env.AI, models: Object.keys(IMAGE_MODELS), aspects: Object.keys(ASPECTS) },
+        pinning: { imageAlwaysPins: true, field: 'pin' },
         providers: Object.keys(PROVIDERS).filter(k => keysFor(env, PROVIDERS[k]).length > 0),
         keyCounts: Object.fromEntries(Object.keys(PROVIDERS).map(k => [k, keysFor(env, PROVIDERS[k]).length])),
         models: allowedModels()
@@ -794,6 +830,9 @@ export default {
       return json({ error: { message: 'JSON غلط' } }, 400, cors);
     }
 
+    // طلب فيه صورة: بيتقفل على مزوده، مش بيتحوّل لغيره. شوف الشرح عند ترتيب المحاولات تحت.
+    const vision = payloadHasImage(body);
+
     if (url.pathname === '/v1/scan/url' || url.pathname === '/scan/url') {
       const r = await scanUrl(String(body.url || ''));
       return json(r, 200, { ...cors, 'X-Aql-Kv': kvHeader(st) });
@@ -845,23 +884,36 @@ export default {
 
     // ترتيب المحاولات: المزود المطلوب بكل مفاتيحه (ماعدا اللي باظ لسه)، وبعده بدائل
     const order = [];
+    let sickSkipped = 0;
     const addProvider = (pid, modelName, isFallback) => {
       const pdef = PROVIDERS[pid];
       if (!pdef || !pdef.models.includes(modelName)) return;
       keysFor(env, pdef).forEach((k, i) => {
         const fp = fingerprint(pid, i, k);
         const until = sick.get(fp) || 0;
-        if (until > now) return;
+        if (until > now) { if (!isFallback) sickSkipped++; return; }
         order.push({ pid, pdef, modelName, key: k, index: i, fp, fallback: isFallback });
       });
     };
+    // القفل: طلب فيه صورة، أو الطالب قفل بنفسه ({"pin": true} أو {"fallback": false}).
+    // الصورة لازم تروح للمزود اللي بيشوفها فعلًا؛ التحويل الصامت لمزود نصي معناه
+    // إن المستخدم اقاله حاجة واتعملت حاجة تانية. فلو المزود وقع، بنرجّع خطأ واضح.
+    const pinnedByCaller = body.pin === true || body.fallback === false;
+    const pinned = vision || pinnedByCaller;
+
     addProvider(id, model, false);
-    if (body.fallback !== false) {
+    if (!pinned) {
       for (const fb of (FALLBACKS[id] || [])) {
         const cut = fb.indexOf('/');
         addProvider(fb.slice(0, cut), fb.slice(cut + 1), true);
       }
     }
+
+    // نسخة نضيفة من الطلب تطلع للمزود: من غير حقول البروكسي، ومن غير الموديل
+    // (الموديل بيتحدد في كل محاولة على حدة)
+    const upstreamBody = { ...body };
+    for (const k of PROXY_OWNED) delete upstreamBody[k];
+    delete upstreamBody.model;
 
     const baseHeaders = () => ({ 'Content-Type': 'application/json; charset=utf-8', 'X-Aql-Kv': kvHeader(st) });
 
@@ -873,8 +925,7 @@ export default {
     const runOne = async (a) => {
       const slot = await hotBump(env, `q:key:${a.pid}:${a.index}:${day}`, perKeyLimit, 172800, st);
       if (!slot.ok) return { quota: true };
-      const payload = { ...body, model: a.modelName, stream: false };
-      delete payload.user;
+      const payload = { ...upstreamBody, model: a.modelName, stream: false };
       let upstream;
       try {
         upstream = await fetch(a.pdef.base + '/chat/completions', {
@@ -897,12 +948,20 @@ export default {
         sick.set(a.fp, Date.now() + 60 * 1000);
         return { status: 429, body: out };
       }
+      if (upstream.status >= 500) {
+        // 5xx من المزود = عطل عنده (مش خطأ في الطلب): نكمل على مزود تاني.
+        // ده اللي Gemini بيرجّعه كتير: 503 «high demand» في وقت الزحمة.
+        // من غير ما نعلّم المفتاح إنه باظ: العطل في الموديل مش في المفتاح،
+        // ولو علّمناه طلب صورة بعده بلحظة كان هيتقفل من غير محاولة.
+        return { status: upstream.status, body: out };
+      }
       return { final: true, status: upstream.status, body: out };
     };
 
     const success = (r, fallback) => {
       const headers = { ...baseHeaders(), 'X-Aql-Model-Used': r.a.pid + '/' + r.a.modelName };
       if (fallback) headers['X-Aql-Fallback'] = '1';
+      if (pinned) headers['X-Aql-Pinned'] = '1';
       return new Response(r.body, { status: 200, headers: { ...headers, ...cors } });
     };
 
@@ -918,9 +977,30 @@ export default {
       if (r.quota) { quotaSkipped++; continue; }
       triedOwn++;
       if (r.ok) return success(r, false);
-      if (r.final) return new Response(r.body, { status: r.status, headers: { ...baseHeaders(), ...cors } });
+      if (r.final) {
+        return new Response(r.body, { status: r.status, headers: { ...baseHeaders(), ...(pinned ? { 'X-Aql-Pinned': '1' } : {}), ...cors } });
+      }
       lastStatus = r.status;
       lastBody = r.body;
+    }
+
+    // مقفول (صورة أو pin): مفيش بدائل خالص. خطأ واضح، ومش بنبعت الصورة لحد تاني.
+    if (pinned) {
+      const why = vision
+        ? 'الطلب فيه صورة، فهو مقفول على المزود ' + id + ' ومش بيتحوّل لمزود تاني.'
+        : 'الطلب مقفول على المزود ' + id + ' (pin) ومش بيتحوّل لمزود تاني.';
+      const outOfQuota = quotaSkipped && !triedOwn;
+      const detail = upstreamDetail(lastBody);
+      const msg = outOfQuota
+        ? why + ' كل مفاتيح ' + id + ' خلصت حصتها اليومية.'
+        : (sickSkipped && !triedOwn)
+          ? why + ' المزود متعلّم عليه مؤقتًا إنه واقع (فشل قبل كده)، فمفيش محاولة اتعملت دلوقتي. جرّب تاني بعد نص دقيقة.'
+          : why + (lastStatus ? ' المزود رد ' + lastStatus : ' مفيش مفتاح شغال للمزود ده') + (detail ? ': ' + detail : '');
+      return json(
+        { error: { message: msg, provider: id, pinned: true, vision } },
+        outOfQuota ? 429 : (lastStatus || 502),
+        { ...cors, 'X-Aql-Pinned': '1' }
+      );
     }
 
     // كل مفاتيح المزود المطلوب خلصت حصتها اليومية: ده حد مقصود، مش عطل مفتاح
