@@ -27,10 +27,14 @@ de451099adc9ef4d3a64c461b55f1e97c9915a21e9e0596e07d27da73620206f  index.html
 8657f1fec36d1d55ebd4cbabcd90172c7f093c75bf1f46c2fa2ae361cc61833b  ROADMAP.md
 4c17c45f88e531c510249bf5bbbe4c10aa3635243a5bfd03da0333aeb932c99d  SKILLS.md
 40649d44fb3ee46b4824843d3e019581ae4a18fa5fad104097564f138882710b  package.json
-86b966536b6d278a59e249b730f047b5f502b14466b1a806ebea71a329c6258f  router.js
-db45eb2ca6b4a9c3952743479fd2bb6698c4d38ea4f08a888870175c8208a203  app.js
-1419bc2e0681ceca1d5e494f8ee5c89fc4d876606cce6857a6ee4a1fe6a5295b  router.test.mjs
+86b966536b6d278a59e249b730f047b5f502b14466b1a806ebea71a329c6258f  assets/router.js
+4725fff04672bfa63a39915cfdfa1036951d92f678a6c111ef9708b826249a7c  assets/app.js
+1419bc2e0681ceca1d5e494f8ee5c89fc4d876606cce6857a6ee4a1fe6a5295b  tests/router.test.mjs
 ```
+
+## درس اتعلمناه
+جسم الـissue بيمر على JSON، فأي `\^@` مكتوب في الكود بيتحوّل لبايت NUL حقيقي.
+شالينا الحاجة دي من `app.js` (بقى بيستخدم `@@B` كعلامة مؤقتة بدل NUL)، وأي ملف جديد يتجنّب الحروف دي.
 
 ## فحص بعد النشر
 

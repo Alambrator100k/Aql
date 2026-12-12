@@ -107,7 +107,7 @@ function mdToHtml(src) {
   let text = escapeHtml(src || '');
   text = text.replace(/```[a-zA-Z0-9]*\n?([\s\S]*?)```/g, (m, code) => {
     blocks.push('<pre><code>' + code.replace(/\n$/, '') + '</code></pre>');
-    return '\^@B' + (blocks.length - 1) + '\^@';
+    return '@@B' + (blocks.length - 1) + '@@';
   });
   text = text.replace(/`([^`\n]+)`/g, '<code>$1</code>');
   text = text.replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>');
@@ -133,7 +133,7 @@ function mdToHtml(src) {
     else { if (mode) { flush(); mode = null; } buf.push(line); }
   }
   flush();
-  out = out.replace(/\^@B(\d+)\^@/g, (m, i) => blocks[Number(i)]);
+  out = out.replace(/@@B(\d+)@@/g, (m, i) => blocks[Number(i)]);
   return out;
 }
 
