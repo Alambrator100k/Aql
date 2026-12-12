@@ -1,27 +1,27 @@
-import { MODELS, LocalEngine, RemoteEngine } from './engines.js?v=0413h';
-import { createSkills } from './skills.js?v=0413h';
-import { detectSkill, fallbackReply } from './router.js?v=0413h';
+import { MODELS, LocalEngine, RemoteEngine } from './engines.js?v=0413i';
+import { createSkills } from './skills.js?v=0413i';
+import { detectSkill, fallbackReply } from './router.js?v=0413i';
 import {
   KEY_PROVIDERS, provider as keyProvider, maskKey, validateEntry, makeEntry,
   upsertKey, removeKey, keysByScope, activeKey, describeActive, engineConfigFromKey, testKey, resolveEngine, modelsFor
-} from './keys.js?v=0413h';
-import { SHARED_PROXY_URL, SHARED_MODEL } from './config.js?v=0413h';
-import { buildCatalog, findEntry, defaultEntry, enginePlan, canAnswer } from './catalog.js?v=0413h';
-import { PROMPTS, PROMPT_CATEGORIES, searchPrompts } from './prompts.js?v=0413h';
-import { imageRequestBody, imageError, fileNameFor, imageIntent, IMAGE_MODELS, IMAGE_SIZES, sizeOf } from './images.js?v=0413h';
-import { proofFor } from './proof.js?v=0413h';
-import { buildChain, nextCandidate, shouldRetry, failureLine } from './fallback.js?v=0413h';
-import { crewReviewPrompt, pickReviewer, crewSummary, crewHeadline } from './crew.js?v=0413h';
+} from './keys.js?v=0413i';
+import { SHARED_PROXY_URL, SHARED_MODEL } from './config.js?v=0413i';
+import { buildCatalog, findEntry, defaultEntry, enginePlan, canAnswer } from './catalog.js?v=0413i';
+import { PROMPTS, PROMPT_CATEGORIES, searchPrompts } from './prompts.js?v=0413i';
+import { imageRequestBody, imageError, fileNameFor, imageIntent, IMAGE_MODELS, IMAGE_SIZES, sizeOf } from './images.js?v=0413i';
+import { proofFor } from './proof.js?v=0413i';
+import { buildChain, nextCandidate, shouldRetry, failureLine } from './fallback.js?v=0413i';
+import { crewReviewPrompt, pickReviewer, crewSummary, crewHeadline } from './crew.js?v=0413i';
 // ملف الفريق بيتحمّل بشكل اختياري: لو مش منشور، الصفحة كلها تفضل شغالة عادي.
-const teamMod = await import('./team.js?v=0413h').catch(() => null);
+const teamMod = await import('./team.js?v=0413i').catch(() => null);
 const TEAM_STEPS = teamMod ? teamMod.TEAM_STEPS : [];
-const passwordOk = teamMod ? teamMod.passwordOk : async () => false;
+const unlockTeamApi = teamMod ? teamMod.unlockTeam : async () => ({ ok: false });
 const pickThree = teamMod ? teamMod.pickThree : () => [];
 const draftMessages = teamMod ? teamMod.draftMessages : () => [];
 const critiqueMessages = teamMod ? teamMod.critiqueMessages : () => [];
 const reviewMessages = teamMod ? teamMod.reviewMessages : () => [];
-import { isConfigured, applyProvider } from './remote.js?v=0413h';
-import { VERSIONS, CURRENT_VERSION } from './changelog.js?v=0413h';
+import { isConfigured, applyProvider } from './remote.js?v=0413i';
+import { VERSIONS, CURRENT_VERSION } from './changelog.js?v=0413i';
 
 /* ============ التخزين ============ */
 const KEY = 'aql.v1';
@@ -1285,7 +1285,12 @@ async function unlockTeam() {
   const val = inp ? inp.value : '';
   if (!val) { out.className = 'hint bad'; out.textContent = 'اكتب كلمة السر.'; return; }
   let ok = false;
-  try { ok = await passwordOk(val); } catch (e) { ok = false; }
+  out.className = 'hint';
+  out.textContent = 'بتأكد من كلمة السر…';
+  try {
+    const r = await unlockTeamApi(SHARED_PROXY_URL, val, proofFor);
+    ok = !!(r && r.ok);
+  } catch (e) { ok = false; }
   if (!ok) {
     out.className = 'hint bad';
     out.textContent = 'كلمة السر غلط.';
