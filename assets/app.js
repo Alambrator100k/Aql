@@ -1,35 +1,35 @@
-import { MODELS, LocalEngine, RemoteEngine } from './engines.js?v=0413w';
-import { createSkills } from './skills.js?v=0413w';
-import { detectSkill, fallbackReply, scanUrl } from './router.js?v=0413w';
+import { MODELS, LocalEngine, RemoteEngine } from './engines.js?v=0413x';
+import { createSkills } from './skills.js?v=0413x';
+import { detectSkill, fallbackReply, scanUrl } from './router.js?v=0413x';
 import {
   KEY_PROVIDERS, provider as keyProvider, maskKey, validateEntry, makeEntry,
   upsertKey, removeKey, keysByScope, activeKey, describeActive, engineConfigFromKey, testKey, resolveEngine, modelsFor
-} from './keys.js?v=0413w';
-import { SHARED_PROXY_URL, SHARED_MODEL, SITES, SCAN_SERVICES } from './config.js?v=0413w';
-import { buildCatalog, findEntry, defaultEntry, enginePlan, canAnswer } from './catalog.js?v=0413w';
-import { PROMPTS, PROMPT_CATEGORIES, searchPrompts } from './prompts.js?v=0413w';
-import { imageRequestBody, imageError, fileNameFor, imageIntent, IMAGE_MODELS, IMAGE_SIZES, sizeOf } from './images.js?v=0413w';
-import { proofFor } from './proof.js?v=0413w';
+} from './keys.js?v=0413x';
+import { SHARED_PROXY_URL, SHARED_MODEL, SITES, SCAN_SERVICES } from './config.js?v=0413x';
+import { buildCatalog, findEntry, defaultEntry, enginePlan, canAnswer } from './catalog.js?v=0413x';
+import { PROMPTS, PROMPT_CATEGORIES, searchPrompts } from './prompts.js?v=0413x';
+import { imageRequestBody, imageError, fileNameFor, imageIntent, IMAGE_MODELS, IMAGE_SIZES, sizeOf } from './images.js?v=0413x';
+import { proofFor } from './proof.js?v=0413x';
 // المكتبة اختيارية في التحميل: لو الملف مش منشور، الصفحة كلها تفضل شغالة.
-const libMod = await import('./library.js?v=0413w').catch(() => null);
+const libMod = await import('./library.js?v=0413x').catch(() => null);
 const loadLibrary = libMod ? libMod.loadLibrary : async () => ({ skills: [], animations: [], prompts: [], ok: false, errors: ['library-unavailable'] });
 const buildIndex = libMod ? libMod.buildIndex : () => [];
 const libSearch = libMod ? libMod.search : () => [];
 const kindLabel = libMod ? libMod.kindLabel : () => '';
 const codeItem = libMod ? libMod.codeItem : () => null;
 const itemLink = libMod ? libMod.itemLink : () => '';
-import { buildChain, nextCandidate, shouldRetry, failureLine } from './fallback.js?v=0413w';
-import { crewReviewPrompt, pickReviewer, crewSummary, crewHeadline } from './crew.js?v=0413w';
+import { buildChain, nextCandidate, shouldRetry, failureLine } from './fallback.js?v=0413x';
+import { crewReviewPrompt, pickReviewer, crewSummary, crewHeadline } from './crew.js?v=0413x';
 // ملف الفريق بيتحمّل بشكل اختياري: لو مش منشور، الصفحة كلها تفضل شغالة عادي.
-const teamMod = await import('./team.js?v=0413w').catch(() => null);
+const teamMod = await import('./team.js?v=0413x').catch(() => null);
 const TEAM_STEPS = teamMod ? teamMod.TEAM_STEPS : [];
 const unlockTeamApi = teamMod ? teamMod.unlockTeam : async () => ({ ok: false });
 const pickThree = teamMod ? teamMod.pickThree : () => [];
 const draftMessages = teamMod ? teamMod.draftMessages : () => [];
 const critiqueMessages = teamMod ? teamMod.critiqueMessages : () => [];
 const reviewMessages = teamMod ? teamMod.reviewMessages : () => [];
-import { isConfigured, applyProvider } from './remote.js?v=0413w';
-import { VERSIONS, CURRENT_VERSION } from './changelog.js?v=0413w';
+import { isConfigured, applyProvider } from './remote.js?v=0413x';
+import { VERSIONS, CURRENT_VERSION } from './changelog.js?v=0413x';
 
 /* ============ التخزين ============ */
 const KEY = 'aql.v1';
@@ -765,6 +765,25 @@ async function sendMessage(text) {
         ul.appendChild(li);
       }
       live.after(ul);
+      const src = d.sources || {};
+      const srcNames = Object.keys(src);
+      if (srcNames.length) {
+        const sp = document.createElement('p');
+        sp.className = 'hint';
+        sp.textContent = 'مصادر مفتوحة: ' + srcNames.map(k => k + (src[k] && src[k].ok ? ' ✓' : ' ✗')).join(' · ');
+        ul.after(sp);
+        if (d.note) {
+          const np = document.createElement('p');
+          np.className = 'hint';
+          np.textContent = d.note;
+          sp.after(np);
+        }
+      } else if (d.note) {
+        const np = document.createElement('p');
+        np.className = 'hint';
+        np.textContent = d.note;
+        ul.after(np);
+      }
       scrollBottom();
       // شرح الموديل بالأسباب الحقيقية اللي رجعت من المحرك
       const reasonsText = (d.reasons || []).map(x => '- ' + x.detail).join('\n') || '- مفيش أسباب';
@@ -1678,7 +1697,7 @@ function scanMessageNode(subject, kind, noteText, scan) {
   const body = node.querySelector('.msg-body');
   if (scan) {
     const verdict = document.createElement('p');
-    verdict.innerHTML = '<strong>' + escapeHtml(scan.verdict) + '</strong>';
+    verdict.innerHTML = '<strong>محليًا: ' + escapeHtml(scan.verdict) + '</strong>';
     verdict.style.margin = '0 0 6px';
     body.appendChild(verdict);
     const why = document.createElement('ul');
