@@ -2,6 +2,14 @@
 // موديلات محلية على الجهاز + موديلات المفاتيح الجاهزة (بروكسي) + موديلات مفاتيحه هو.
 // دالة نقية عشان تتختبر من غير DOM.
 
+// اسم الموديل الجاي من البروكسي بيبقى «مزود/موديل» — بنفصلهم لعرض أنضف.
+export function splitModel(m = '') {
+  const s = String(m || '');
+  const i = s.indexOf('/');
+  if (i < 1) return { provider: '', label: s };
+  return { provider: s.slice(0, i), label: s.slice(i + 1) };
+}
+
 export function buildCatalog({ localSupported = false, localModels = [], proxyModels = [], ownEntries = [] } = {}) {
   const out = [];
   if (localSupported) {
@@ -17,12 +25,13 @@ export function buildCatalog({ localSupported = false, localModels = [], proxyMo
     }
   }
   for (const m of proxyModels) {
+    const p = splitModel(m);
     out.push({
       id: 'proxy:' + m,
       source: 'proxy',
       model: m,
-      label: m,
-      sub: 'جاهز من غير مفتاح',
+      label: p.label,
+      sub: 'جاهز من غير مفتاح' + (p.provider ? ' · ' + p.provider : ''),
       tag: 'جاهز'
     });
   }
