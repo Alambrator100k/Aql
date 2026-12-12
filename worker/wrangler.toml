@@ -11,6 +11,10 @@ id = "1c57aef2b2db41fc8fba2c35752d223d"
 [ai]
 binding = "AI"
 
+# self-check يومي لكل موديل (03:13 UTC): قايمة الموديلات المتحققة ما تبُقاش قديمة في السكات
+[triggers]
+crons = ["13 3 * * *"]
+
 [vars]
 ALLOWED_ORIGINS = "https://alambrator100k.github.io"
 IMAGE_DAILY = "40"
