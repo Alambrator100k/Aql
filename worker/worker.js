@@ -11,6 +11,10 @@
 //   GLOBAL_DAILY        — حد الطلبات اليومي الكلي (افتراضي 800).
 //   PER_IP_MINUTE       — حد الطلبات لكل IP في الدقيقة (افتراضي 20).
 //   PROOF_DIFFICULTY    — عدد الأصفار السداسية المطلوبة في التحدي (افتراضي 4).
+//   IMAGE_DAILY         — حد الصور اليومي للبروكسي كله (افتراضي 40) عشان نيونز Workers AI تفضل في حدود الخطة المجانية.
+//
+// bindings اختيارية كمان:
+//   AI          — Workers AI (binding اسمه AI) لتوليد الصور على /v1/images.
 //
 // أسرار المزودين:
 //   GROQ_API_KEY · GEMINI_API_KEY · OPENROUTER_API_KEY · COHERE_API_KEY
@@ -33,8 +37,7 @@ export const PROVIDERS = {
   openrouter: {
     base: 'https://openrouter.ai/api/v1',
     env: 'OPENROUTER_API_KEY',
-    // الاتنين اللي كانوا هنا ميتين عند المزود، ومفيش سلَغ مجاني متأكد منه لحد دلوقتي،
-    // فالقايمة فاضية لحد ما نلاقي واحد يرد فعلًا ونتأكد منه بطلب حقيقي.
+    // الاتنين اللي كانوا هنا ميتين عند المزود، ومفيش سلَغ مجاني متأكد منه لسه.
     models: []
   },
   cohere: {
@@ -42,6 +45,24 @@ export const PROVIDERS = {
     env: 'COHERE_API_KEY',
     models: ['command-a-03-2025', 'command-r-plus-08-2024']
   }
+};
+
+// ---- توليد الصور: Workers AI على الخطة المجانية (10,000 Neuron في اليوم، بتترجع 00:00 UTC) ----
+// flux-1-schnell هو الأرخص والأحسن: 4.8 نيون للـ512x512 tile + 9.6 لكل خطوة (الصورة 1024x1024 = 4 tiles).
+// موديلات SDXL (beta، سعرها 0 لكل خطوة) بتقبل width/height، عشان كده aspect_ratio بيشتغل عليها بس.
+// موديلات flux-2-* و leonardo (lucid-origin / phoenix) partner ومحتاجة multipart أو بتاكل نيونز كتير، فمش مسموحة هنا.
+// كل موديل هنا لازم يتجرب على الحساب نفسه قبل ما يتحط: SDXL base / SDXL-lightning / dreamshaper-8-lcm
+// كلهم رجعوا 5028 deprecated في 12 ديسمبر 2026، وموديلات flux-2-* و leonardo partner (مش على الخطة المجانية العادية).
+export const IMAGE_MODELS = {
+  'flux-1-schnell': { id: '@cf/black-forest-labs/flux-1-schnell', sized: false, mime: 'image/jpeg' }
+};
+
+const ASPECTS = {
+  '1:1': [1024, 1024],
+  '16:9': [1024, 576],
+  '9:16': [576, 1024],
+  '4:3': [1024, 768],
+  '3:4': [768, 1024]
 };
 
 const DEFAULT_ORIGINS = ['https://alambrator100k.github.io'];
@@ -106,6 +127,115 @@ export function allowedModels() {
   return out;
 }
 
+// FLUX/SDXL مش بيفهموا العربي خالص (جربناها: "قطة سوداء على كنبة" طلعت صورة أكل،
+// و"اعمل صورة للاهرامات" طلعت منظر بحيرة). عشان كده لو البرومبت فيه حروف عربية
+// بنترجمه للإنجليزي بموديل نصي صغير على Workers AI قبل التوليد، وبنسجّل الترجمة في هيدر.
+const NON_LATIN = /[\u0600-\u06FF\u0590-\u05FF\u4E00-\u9FFF]/;
+
+async function promptToEnglish(env, prompt) {
+  try {
+    const out = await env.AI.run('@cf/meta/llama-4-scout-17b-16e-instruct', {
+      messages: [
+        { role: 'system', content: 'You turn image prompts into English. Reply with the English image prompt only, no quotes and no explanation.' },
+        { role: 'user', content: prompt }
+      ],
+      max_tokens: 200
+    });
+    const text = String((out && (out.response || out.result || '')) || '').trim().replace(/^["'`]+|["'`]+$/g, '');
+    const clean = text.replace(/\s+/g, ' ').slice(0, 400);
+    return { text: clean, error: clean ? '' : 'empty translation' };
+  } catch (e) {
+    return { text: '', error: String((e && e.message) || e).replace(/[^\x20-\x7E]/g, ' ').slice(0, 160) };
+  }
+}
+
+async function handleImage(env, body, cors) {
+  if (!env.AI) {
+    return json({ error: { message: 'توليد الصور مش متظبط: binding اسمه AI مش مربوط.' } }, 503, cors);
+  }
+  const prompt = String(body.prompt || '').trim();
+  if (!prompt) return json({ error: { message: 'prompt مطلوب.' } }, 400, cors);
+  if (prompt.length > 2048) return json({ error: { message: 'prompt أطول من ٢٠٤٨ حرف.' } }, 400, cors);
+
+  const name = String(body.model || 'flux-1-schnell');
+  const def = IMAGE_MODELS[name];
+  if (!def) {
+    return json({ error: { message: 'الموديل ده مش مسموح للصور: ' + Object.keys(IMAGE_MODELS).join(' / ') } }, 400, cors);
+  }
+
+  const aspect = body.aspect_ratio ? String(body.aspect_ratio) : '';
+  if (aspect && !ASPECTS[aspect]) {
+    return json({ error: { message: 'aspect_ratio لازم يكون واحد من: ' + Object.keys(ASPECTS).join(' / ') } }, 400, cors);
+  }
+
+  // حد يومي للصور: كل صورة flux بتاكل ~172 نيون، والخطة المجانية 10,000 في اليوم
+  const limit = num(env.IMAGE_DAILY, 40);
+  const q = await bump(env, `q:img:${dayKey()}`, limit, 172800);
+  if (!q.ok) {
+    return json({ error: { message: 'خلص حد الصور النهاردة (' + limit + ' صورة). جرّب بكرة.' } }, 429, cors);
+  }
+
+  // ترجمة البرومبت العربي للإنجليزي (موديلات الصور هنا إنجليزي فقط)
+  let finalPrompt = prompt;
+  let translated = '';
+  let translateError = '';
+  if (body.translate !== false && NON_LATIN.test(prompt)) {
+    const tr = await promptToEnglish(env, prompt);
+    if (tr.text) {
+      finalPrompt = tr.text;
+      translated = tr.text;
+    } else {
+      translateError = tr.error || 'translation failed';
+    }
+  }
+
+  const params = { prompt: finalPrompt };
+  let note = '';
+  const steps = parseInt(body.steps, 10);
+  if (def.sized) {
+    if (Number.isFinite(steps)) params.num_steps = Math.max(1, Math.min(20, steps));
+    if (aspect) {
+      const [w, h] = ASPECTS[aspect];
+      params.width = w;
+      params.height = h;
+    }
+  } else {
+    if (Number.isFinite(steps)) params.steps = Math.max(1, Math.min(8, steps));
+    if (aspect) note = 'aspect_ratio ignored: ' + name + ' always returns 1024x1024';
+  }
+
+  let out;
+  try {
+    out = await env.AI.run(def.id, params);
+  } catch (e) {
+    return json({ error: { message: 'الموديل رفض الطلب: ' + String((e && e.message) || e) } }, 502, cors);
+  }
+
+  const headers = { ...cors, 'X-Image-Model': name, 'Cache-Control': 'no-store' };
+  if (note) headers['X-Image-Note'] = note;
+  if (translated) headers['X-Image-Prompt-En'] = translated;
+  if (translateError) headers['X-Image-Translate'] = translateError;
+
+  // flux-1-schnell بيرجع JSON فيه صورة base64
+  if (out && typeof out.image === 'string') {
+    const bin = atob(out.image);
+    const bytes = Uint8Array.from(bin, c => c.charCodeAt(0));
+    return new Response(bytes, { status: 200, headers: { ...headers, 'Content-Type': def.mime } });
+  }
+  // موديلات SDXL بترجع ReadableStream فيه PNG
+  if (out instanceof ReadableStream) {
+    return new Response(out, { status: 200, headers: { ...headers, 'Content-Type': def.mime } });
+  }
+  if (out instanceof Response) {
+    const buf = await out.arrayBuffer();
+    return new Response(buf, {
+      status: 200,
+      headers: { ...headers, 'Content-Type': out.headers.get('content-type') || def.mime }
+    });
+  }
+  return json({ error: { message: 'رد غير متوقع من موديل الصور.' } }, 502, cors);
+}
+
 async function bump(env, key, limit, ttl) {
   const cur = parseInt((await env.RATE_KV.get(key)) || '0', 10);
   if (cur >= limit) return { ok: false, used: cur };
@@ -137,8 +267,10 @@ export default {
         limits: {
           perKeyDaily: num(env.PER_KEY_DAILY, 150),
           globalDaily: num(env.GLOBAL_DAILY, 800),
-          perIpMinute: num(env.PER_IP_MINUTE, 20)
+          perIpMinute: num(env.PER_IP_MINUTE, 20),
+          imageDaily: num(env.IMAGE_DAILY, 40)
         },
+        images: { enabled: !!env.AI, models: Object.keys(IMAGE_MODELS), aspects: Object.keys(ASPECTS) },
         providers: Object.keys(PROVIDERS).filter(k => keysFor(env, PROVIDERS[k]).length > 0),
         keyCounts: Object.fromEntries(Object.keys(PROVIDERS).map(k => [k, keysFor(env, PROVIDERS[k]).length])),
         models: allowedModels()
@@ -153,8 +285,10 @@ export default {
       return json({ challenge, difficulty, expiresIn: CHALLENGE_TTL }, 200, cors);
     }
 
-    if (request.method !== 'POST' || !url.pathname.endsWith('/chat/completions')) {
-      return json({ error: { message: 'استخدم POST على /v1/chat/completions' } }, 404, cors);
+    const isChat = url.pathname.endsWith('/chat/completions');
+    const isImage = url.pathname === '/v1/images' || url.pathname === '/images';
+    if (request.method !== 'POST' || (!isChat && !isImage)) {
+      return json({ error: { message: 'استخدم POST على /v1/chat/completions أو /v1/images' } }, 404, cors);
     }
 
     // CORS طبقة واحدة بس، مش التحقق الأساسي
@@ -195,6 +329,8 @@ export default {
     try { body = JSON.parse(text); } catch (e) {
       return json({ error: { message: 'JSON غلط' } }, 400, cors);
     }
+
+    if (isImage) return handleImage(env, body, cors);
 
     const { id, def, model } = pickProvider(body.model);
     if (!id || !def) {
