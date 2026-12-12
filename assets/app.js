@@ -342,10 +342,9 @@ async function sendMessage(text) {
 
   const quick = deterministic(text);
   if (quick) {
-    const bot = { role: 'assistant', content: quick.reply, ts: Date.now(), tool: quick.tool };
+    const bot = { role: 'assistant', content: quick.reply, ts: Date.now(), tool: null };
     chat.messages.push(bot);
-    const node = addMessageNode('bot', quick.reply, bot.ts);
-    if (quick.tool) node.querySelector('.msg-body').appendChild(toolCardEl(quick.tool));
+    addMessageNode('bot', quick.reply, bot.ts);
     save(); renderChats(); scrollBottom();
     if (state.settings.voiceOut) speak(quick.reply);
     return;
@@ -482,7 +481,7 @@ function renderChats() {
   for (const c of state.chats.slice(0, 60)) {
     const b = document.createElement('button');
     b.className = 'item' + (c.id === state.currentChatId ? ' is-on' : '');
-    b.innerHTML = '<span>' + escapeHtml(c.title || 'محادثة') + '</span><small>' + new Date(c.createdAt).toLocaleDateString('ar-EG', { day: 'numeric', month: 'short' }) + '</small>';
+    b.innerHTML = '<span dir="auto">' + escapeHtml(c.title || 'محادثة') + '</span><small>' + new Date(c.createdAt).toLocaleDateString('ar-EG', { day: 'numeric', month: 'short' }) + '</small>';
     b.addEventListener('click', () => {
       state.currentChatId = c.id; save(); renderThread(); renderChats(); closeDrawer();
     });
