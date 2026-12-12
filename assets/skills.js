@@ -61,13 +61,16 @@ export function safeCalc(expr) {
     } else if (tok.t === 'fn') {
       stack.push(tok);
     } else if (tok.t === 'op') {
-      // سالب أحادي
-      if (tok.v === '-' && (prev === null || prev.t === 'op' || prev.t === 'lp')) {
-        out.push({ t: 'num', v: 0 });
+      // سالب/موجب أحادي في أول المعادلة أو بعد عملية أو قوس
+      const prefix = prev === null || prev.t === 'op' || prev.t === 'lp' || prev.t === 'unary';
+      if (prefix && (tok.v === '-' || tok.v === '+')) {
+        stack.push({ t: 'unary', v: tok.v });
+        prev = tok;
+        continue;
       }
       while (stack.length) {
         const top = stack[stack.length - 1];
-        if (top.t === 'fn' || (top.t === 'op' && OPS[top.v] >= OPS[tok.v] && tok.v !== '^')) { out.push(stack.pop()); }
+        if (top.t === 'fn' || top.t === 'unary' || (top.t === 'op' && OPS[top.v] >= OPS[tok.v] && tok.v !== '^')) { out.push(stack.pop()); }
         else break;
       }
       stack.push(tok);
@@ -78,6 +81,7 @@ export function safeCalc(expr) {
       if (!stack.length) throw new Error('قوس مقفول من غير فتح');
       stack.pop();
       if (stack.length && stack[stack.length - 1].t === 'fn') out.push(stack.pop());
+      if (stack.length && stack[stack.length - 1].t === 'unary') out.push(stack.pop());
     }
     prev = tok;
   }
@@ -89,6 +93,11 @@ export function safeCalc(expr) {
   const st = [];
   for (const t of out) {
     if (t.t === 'num') st.push(t.v);
+    else if (t.t === 'unary') {
+      const a = st.pop();
+      if (a === undefined) throw new Error('إشارة من غير رقم');
+      st.push(t.v === '-' ? -a : a);
+    }
     else if (t.t === 'fn') {
       const a = st.pop();
       if (a === undefined) throw new Error('دالة من غير رقم');
