@@ -109,3 +109,39 @@ export function imageIntent(text) {
   if (prompt.length < 3 || NOT_IMAGE.test(prompt)) return null;
   return prompt;
 }
+
+// مزودات الصور: اللي شغال مجانًا فعلًا، واللي مش متاح مجانًا.
+export const IMAGE_PROVIDERS = [
+  { id: 'pollinations', label: 'Pollinations', free: true, note: 'مجاني وبدون مفتاح' },
+  { id: 'gemini', label: 'Gemini', free: false, note: 'موديلات الصور عند جوجل مش متاحة على الخطة المجانية' },
+  { id: 'openrouter', label: 'OpenRouter', free: false, note: 'كل موديلات الصور عنده بفلوس' },
+  { id: 'groq', label: 'Groq', free: false, note: 'Groq عنده نص وصوت بس، مفيش توليد صور' }
+];
+
+// الوصف العربي بيتوه في موديلات الصور، فلازم يتترجم لإنجليزي قبل ما يتبعت.
+export function hasArabic(text = '') {
+  return /[\u0600-\u06FF]/.test(String(text || ''));
+}
+
+export function translationPrompt(prompt = '') {
+  return [
+    'Translate this image description into English for an image generation model.',
+    'Reply with the English description only, one line, no quotes, no explanation, no extra words.',
+    'Keep it visual and concrete.',
+    '',
+    String(prompt || '')
+  ].join('\n');
+}
+
+// ينضّف رد الترجمة: يشيل علامات التنصيص والأسطر الزيادة.
+export function cleanPrompt(text = '') {
+  return String(text || '')
+    .split('\n')
+    .map(l => l.trim())
+    .filter(Boolean)
+    .join(' ')
+    .replace(/^["'«»“”]+|["'«»“”]+$/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 400);
+}
