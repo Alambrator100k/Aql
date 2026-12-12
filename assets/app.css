@@ -453,3 +453,5 @@ legend{font-size:.74rem;color:var(--gold-2);letter-spacing:.06em;margin-bottom:2
 
 .team-opinion{display:flex;align-items:center;flex-wrap:wrap;gap:5px;margin-top:8px}.team-opinion input{min-width:100px;flex:1 1 50%;padding:8px;background:var(--ink-2);border:1px solid var(--line-soft);border-radius:8px;color:var(--txt);font:inherit}.team-opinion [role=status]{width:100%;font-size:.75rem}.team-step-head{overflow-wrap:anywhere}.team-flow{margin-block:8px}
 .team-flow > .team-step{flex:0 0 auto}.team-opinion button{min-height:40px}
+
+.group-turn .who{overflow-wrap:anywhere;min-width:0;max-width:76%;font-size:.77rem}.group-turn.group-system .msg-body{color:var(--txt-3);font-size:.85rem}.team-all{display:flex;gap:8px;align-items:center;margin:8px 0 12px;font-size:.8rem}
