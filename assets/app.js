@@ -1,20 +1,20 @@
-import { MODELS, LocalEngine, RemoteEngine } from './engines.js?v=0413f';
-import { createSkills } from './skills.js?v=0413f';
-import { detectSkill, fallbackReply } from './router.js?v=0413f';
+import { MODELS, LocalEngine, RemoteEngine } from './engines.js?v=0413g';
+import { createSkills } from './skills.js?v=0413g';
+import { detectSkill, fallbackReply } from './router.js?v=0413g';
 import {
   KEY_PROVIDERS, provider as keyProvider, maskKey, validateEntry, makeEntry,
   upsertKey, removeKey, keysByScope, activeKey, describeActive, engineConfigFromKey, testKey, resolveEngine, modelsFor
-} from './keys.js?v=0413f';
-import { SHARED_PROXY_URL, SHARED_MODEL } from './config.js?v=0413f';
-import { buildCatalog, findEntry, defaultEntry, enginePlan, canAnswer } from './catalog.js?v=0413f';
-import { PROMPTS, PROMPT_CATEGORIES, searchPrompts } from './prompts.js?v=0413f';
-import { imageRequestBody, imageError, fileNameFor, imageIntent, IMAGE_MODELS, IMAGE_SIZES, sizeOf } from './images.js?v=0413f';
-import { proofFor } from './proof.js?v=0413f';
-import { buildChain, nextCandidate, shouldRetry, failureLine } from './fallback.js?v=0413f';
-import { crewReviewPrompt, pickReviewer, crewSummary, crewHeadline } from './crew.js?v=0413f';
-import { passwordOk, pickThree, draftMessages, critiqueMessages, reviewMessages, TEAM_STEPS } from './team.js?v=0413f';
-import { isConfigured, applyProvider } from './remote.js?v=0413f';
-import { VERSIONS, CURRENT_VERSION } from './changelog.js?v=0413f';
+} from './keys.js?v=0413g';
+import { SHARED_PROXY_URL, SHARED_MODEL } from './config.js?v=0413g';
+import { buildCatalog, findEntry, defaultEntry, enginePlan, canAnswer } from './catalog.js?v=0413g';
+import { PROMPTS, PROMPT_CATEGORIES, searchPrompts } from './prompts.js?v=0413g';
+import { imageRequestBody, imageError, fileNameFor, imageIntent, IMAGE_MODELS, IMAGE_SIZES, sizeOf } from './images.js?v=0413g';
+import { proofFor } from './proof.js?v=0413g';
+import { buildChain, nextCandidate, shouldRetry, failureLine } from './fallback.js?v=0413g';
+import { crewReviewPrompt, pickReviewer, crewSummary, crewHeadline } from './crew.js?v=0413g';
+import { passwordOk, pickThree, draftMessages, critiqueMessages, reviewMessages, TEAM_STEPS } from './team.js?v=0413g';
+import { isConfigured, applyProvider } from './remote.js?v=0413g';
+import { VERSIONS, CURRENT_VERSION } from './changelog.js?v=0413g';
 
 /* ============ التخزين ============ */
 const KEY = 'aql.v1';
@@ -1383,7 +1383,7 @@ if ($('#teamPass')) $('#teamPass').addEventListener('keydown', ev => { if (ev.ke
 let lastImage = null;
 
 function openImageDialog(prompt = '') {
-  const dlg = el.dlgImage;
+  const dlg = document.querySelector('#dlgImage');
   if (!dlg) return;
   $('#imgPrompt').value = prompt || '';
   $('#imgStatus').textContent = '';
@@ -1509,7 +1509,7 @@ async function generateImage() {
 }
 
 if ($('#btnImage')) $('#btnImage').addEventListener('click', () => openImageDialog(''));
-if ($('#btnImgClose')) $('#btnImgClose').addEventListener('click', () => el.dlgImage.close());
+if ($('#btnImgClose')) $('#btnImgClose').addEventListener('click', () => document.querySelector('#dlgImage').close());
 if ($('#btnImgGo')) $('#btnImgGo').addEventListener('click', generateImage);
 if ($('#btnImgDownload')) $('#btnImgDownload').addEventListener('click', () => {
   if (!lastImage) return;
@@ -1621,3 +1621,12 @@ if (state.settings.engine === 'remote' && activeKey(state)) { try { ensureRemote
     }
   }
 })();
+
+/* شبكة أمان: لو ربط الأزرار المباشر اتعطل لأي سبب، التفويض ده بيشغّل نفس الحاجة. */
+document.addEventListener('click', ev => {
+  const t = ev.target && ev.target.closest ? ev.target.closest('#btnImage, #btnImgGo, #btnTeamUnlock') : null;
+  if (!t) return;
+  if (t.id === 'btnImage' && !document.querySelector('#dlgImage').open) openImageDialog('');
+  else if (t.id === 'btnImgGo') generateImage();
+  else if (t.id === 'btnTeamUnlock') unlockTeam();
+});
