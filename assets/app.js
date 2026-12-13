@@ -889,64 +889,34 @@ async function sendMessage(text) {
     live.className = 'hint';
     live.textContent = 'بفحص اللينك على محرك الفحص بتاعنا…';
     body.insertBefore(live, body.firstChild);
-    scanViaWorker(target).then(async r => {
-      if (!r.ok) {
-        live.className = 'hint bad';
-        live.textContent = 'محرك الفحص مش راد (' + r.error + ') — الحكم اللي فوق محلي بس، والنتيجة جزئية. تقدر تراجع الخدمات تحت؛ غياب التنبيه مش دليل أمان.';
-        return;
-      }
-      const d = r.data || {};
-      const label = SCAN_LABEL[d.verdict] || ('حكم غير معروف: ' + d.verdict);
-      live.className = '';
-      live.innerHTML = '<strong>' + escapeHtml(label) + '</strong> · درجة ' + (d.score || 0) + ' من ١٠٠';
-      const ul = document.createElement('ul');
-      ul.style.cssText = 'margin:6px 0 8px;padding-inline-start:18px;font-size:.82rem;line-height:1.8;color:var(--txt-2)';
-      for (const why of (d.reasons || [])) {
-        const li = document.createElement('li');
-        li.textContent = why.detail + (why.weight ? ' (وزن ' + why.weight + ')' : '');
-        ul.appendChild(li);
-      }
-      if (!(d.reasons || []).length) {
-        const li = document.createElement('li');
-        li.textContent = 'المحرك ملقاش أسباب خطر في شكل اللينك.';
-        ul.appendChild(li);
-      }
-      live.after(ul);
-      const src = d.sources || {};
-      const srcNames = Object.keys(src);
-      if (srcNames.length) {
-        const sp = document.createElement('p');
-        sp.className = 'hint';
-        sp.textContent = 'مصادر مفتوحة: ' + srcNames.map(k => k + (src[k] && src[k].ok ? ' ✓' : ' ✗')).join(' · ');
-        ul.after(sp);
-        if (d.note) {
-          const np = document.createElement('p');
-          np.className = 'hint';
-          np.textContent = d.note;
-          sp.after(np);
-        }
-      } else if (d.note) {
-        const np = document.createElement('p');
-        np.className = 'hint';
-        np.textContent = d.note;
-        ul.after(np);
-      }
+    scanViaWorker(target).then(({ok,data:d}) => {
+      if (!ok || !d || typeof d !== 'object') throw new Error('scan');
+      const src=d.sources || {};
+      const available=key=>src[key]?.ok===true;
+      const num=n=>Number.isFinite(n)?n:'غير متاح';
+      const partial=['virustotal','urlscan','openphish','rdap'].some(key=>!available(key));
+      const verdict=Object.hasOwn(SCAN_LABEL,d.verdict)?SCAN_LABEL[d.verdict]:'النتيجة غير حاسمة';
+      const title=document.createElement('strong');
+      title.textContent=d.verdict==='low_risk' ? (partial?'فحص جزئي · مفيش إشارة خطر من المصادر اللي ردّت':'مفيش إشارة خطر من المصادر اللي ردّت') : verdict;
+      live.replaceChildren(title);
+      if(Number.isFinite(d.score)) live.append(' · درجة المحرك: '+d.score);
+      const vt=src.virustotal || {}, us=src.urlscan || {}, rd=src.rdap || {}, op=src.openphish || {};
+      const lines=[
+        ['VirusTotal', available('virustotal') ? (vt.found ? num(vt.malicious)+' خبيث، '+num(vt.suspicious)+' مشبوه' : 'مفيش تحليل للرابط') : vt.configured===false?'المفتاح مش متفعّل':'مش متاح'],
+        ['urlscan.io', available('urlscan') ? num(us.scanned)+' نتيجة، '+num(us.malicious)+' خبيث'+(us.keyed?' · بمفتاح':' · بحث عام') : 'مش متاح'],
+        ['OpenPhish', available('openphish') ? (op.hit?'الرابط موجود في القائمة':'الرابط مش موجود في القائمة') : 'مش متاح'],
+        ['عمر الدومين', available('rdap') ? num(rd.ageDays)+' يوم' : 'مش متاح']
+      ];
+      const list=document.createElement('ul'); list.className='hint';
+      const append=text=>{const item=document.createElement('li');item.textContent=text;list.appendChild(item);};
+      for(const [name,status] of lines) append(name+': '+status);
+      for(const why of (Array.isArray(d.reasons)?d.reasons:[]).filter(x=>typeof x?.detail==='string' && x.weight>0).slice(0,4)) append(why.detail);
+      live.after(list);
+      list.after(noteEl('غياب التنبيه مش ضمان إن الرابط آمن.' + (partial?' الفحص جزئي.':'')));
       scrollBottom();
-      // شرح الموديل بالأسباب الحقيقية اللي رجعت من المحرك
-      const reasonsText = (d.reasons || []).map(x => '- ' + x.detail).join('\n') || '- مفيش أسباب';
-      const ask = await askWithFallback([
-        { role: 'system', content: 'انت بتشرح نتيجة فحص لينك لمستخدم عادي بالمصري. ابدأ بالحكم في سطر، وبعدين أسباب الخطر اللي اتبعتتلك بالظبط، وبعدين نصيحة عملية قصيرة. ممنوع تخترع سبب مش في القايمة، وممنوع تقول إن اللينك آمن لو الحكم مش كده.' },
-        { role: 'user', content: 'اللينك: ' + target + '\nالحكم من المحرك: ' + label + '\nالأسباب:\n' + reasonsText }
-      ], 500);
-      const expl = document.createElement('div');
-      expl.style.marginTop = '8px';
-      if (ask.error) expl.textContent = 'الشرح مش متاح دلوقتي: ' + ask.error;
-      else expl.innerHTML = mdToHtml(ask.text || '');
-      ul.after(expl);
-      scrollBottom();
-    }).catch(e => {
-      live.className = 'hint bad';
-      live.textContent = 'الفحص وقع (' + ((e && e.message) || e) + ') — النتيجة جزئية، والخدمات تحت للتحقق.';
+    }).catch(() => {
+      live.className='hint bad';
+      live.textContent='محرك الفحص مش متاح دلوقتي. اللي تحت فحص محلي بس، ومش ضمان أمان.';
     });
     return;
   }
@@ -2160,7 +2130,9 @@ async function scanViaWorker(target) {
   if (!base) return { ok: false, error: 'البروكسي مش متظبط' };
   const origin = new URL(base).origin;
   const proof = await proofFor(base);
+  if (!proof) return {ok:false};
   const res = await fetch(origin + '/v1/scan/url', {
+    signal:AbortSignal.timeout(25000),
     method: 'POST',
     headers: { 'Content-Type': 'application/json', ...(proof ? { 'X-Aql-Proof': proof } : {}) },
     body: JSON.stringify({ url: target })
