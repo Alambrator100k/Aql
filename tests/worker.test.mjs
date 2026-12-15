@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import worker, { pickProvider, allowedModels, PROVIDERS } from '../worker/worker.js';
+import worker, { pickProvider, allowedModels, PROVIDERS, scoreFromGradioSse } from '../worker/worker.js';
 
 /* ---------- بيئة مزيفة ---------- */
 function makeKV() {
@@ -273,4 +273,161 @@ test('الموديلات الميتة مش في القايمة', async () => {
   assert.ok(body.models.includes('groq/openai/gpt-oss-20b'));
   assert.ok(body.models.includes('gemini/gemini-3.8-flash'));
   assert.ok(body.models.includes('cohere/command-a-03-2025'));
+});
+
+/* ---------- فحص الصور المولّدة بالـAI (محركات متعددة) ---------- */
+function scanRequest({ proof, body, headers = {} } = {}) {
+  const h = { 'Content-Type': 'application/json', Origin: ORIGIN, ...headers };
+  if (proof) h['X-Aql-Proof'] = proof;
+  return new Request('https://p.example/v1/scan/image', { method: 'POST', headers: h, body: JSON.stringify(body || {}) });
+}
+
+const TINY_B64 = Buffer.from('fake-jpeg-bytes-for-tests').toString('base64');
+const SE_URL = 'https://api.sightengine.com/1.0/check.json';
+
+// محاكاة الـSpace: رفع → call (event_id) → SSE فيه النسبة
+function spaceSse(pct, kind) {
+  const head = kind === 'real'
+    ? '### Likely real / non-AI (' + pct + '% synthetic probability)'
+    : '### Likely AI-generated (' + pct + '%)';
+  return 'event: complete\ndata: ' + JSON.stringify([head, { label: 'unknown' }]) + '\n\n';
+}
+
+function mockEngines({ se, hf, hfKind = 'ai' }) {
+  return async (url, init = {}) => {
+    const u = String(url);
+    if (u.startsWith(SE_URL)) {
+      if (se instanceof Error) throw se;
+      if (se && se.status) return new Response(JSON.stringify(se.body), { status: se.status });
+      return new Response(JSON.stringify({ status: { status: 'success' }, type: { ai_generated: se } }), { status: 200 });
+    }
+    if (u === 'https://wiltodelta-ai-image-detector.hf.space/gradio_api/upload') {
+      if (hf instanceof Error) throw hf;
+      return new Response(JSON.stringify(['/tmp/gradio/abc/image']), { status: 200 });
+    }
+    if (u === 'https://wiltodelta-ai-image-detector.hf.space/gradio_api/call/classify_image') {
+      if (hf && hf.status) return new Response(JSON.stringify(hf.body || {}), { status: hf.status });
+      return new Response(JSON.stringify({ event_id: 'ev1' }), { status: 200 });
+    }
+    if (u.startsWith('https://wiltodelta-ai-image-detector.hf.space/gradio_api/call/classify_image/ev1')) {
+      return new Response(spaceSse(Math.round(hf * 1000) / 10, hfKind), { status: 200 });
+    }
+    return new Response('{}', { status: 404 });
+  };
+}
+
+test('من غير مفاتيح Sightengine: هو «مش متاح» والـSpace بيحكم لوحده', async () => {
+  const env = makeEnv();
+  globalThis.fetch = mockEngines({ hf: 0.91 });
+  const res = await worker.fetch(scanRequest({ proof: await proofHeader(env), body: { image_b64: TINY_B64 } }), env);
+  assert.equal(res.status, 200);
+  const body = await res.json();
+  assert.equal(body.engines.find(e => e.name === 'sightengine').verdict, 'مش متاح');
+  assert.equal(body.engines.find(e => e.name === 'sightengine').score_pct, null);
+  assert.equal(body.engines.find(e => e.name === 'huggingface').score_pct, 91);
+  assert.equal(body.engines_responded, 1);
+  assert.equal(body.verdict, 'مولّدة بالذكاء الاصطناعي');
+});
+
+test('المحركين فشلوا كلهم: الحكم «مش قادر أحكم» ومفيش أرقام ملفّقة', async () => {
+  const env = makeEnv({ SIGHTENGINE_USER: 'u', SIGHTENGINE_SECRET: 's' });
+  globalThis.fetch = mockEngines({ se: new Error('down'), hf: new Error('space down') });
+  const body = await (await worker.fetch(scanRequest({ proof: await proofHeader(env), body: { image_b64: TINY_B64 } }), env)).json();
+  assert.equal(body.verdict, 'مش قادر أحكم');
+  assert.equal(body.engines_responded, 0);
+  assert.deepEqual(body.engines.map(e => e.verdict), ['مش متاح', 'مش متاح']);
+  assert.equal(body.engines.every(e => e.score_pct === null), true);
+});
+
+test('المحركين متفقين على إنها مولّدة: حكم مجمّع مولّدة', async () => {
+  const env = makeEnv({ SIGHTENGINE_USER: 'u', SIGHTENGINE_SECRET: 's', HF_TOKEN: 'hf_x' });
+  const seen = [];
+  globalThis.fetch = async (url, init) => { seen.push({ url, init }); return mockEngines({ se: 0.9, hf: 0.86 })(url, init); };
+  const body = await (await worker.fetch(scanRequest({ proof: await proofHeader(env), body: { image_b64: 'data:image/jpeg;base64,' + TINY_B64 } }), env)).json();
+  assert.equal(body.verdict, 'مولّدة بالذكاء الاصطناعي');
+  assert.equal(body.engines_responded, 2);
+  assert.deepEqual(body.engines.map(e => e.name).sort(), ['huggingface', 'sightengine']);
+  assert.equal(body.engines.find(e => e.name === 'sightengine').score_pct, 90);
+  assert.equal(body.engines.find(e => e.name === 'huggingface').score_pct, 86);
+  assert.equal(body.score_pct, 88);
+  assert.match(body.checked_at, /^\d{4}-\d{2}-\d{2}T/);
+  const seCall = seen.find(c => String(c.url).startsWith(SE_URL));
+  assert.equal(seCall.init.body.get('api_user'), 'u');
+  assert.equal(seCall.init.body.get('models'), 'genai');
+});
+
+test('صورة حقيقية: المحركين بيقولوا حقيقية', async () => {
+  const env = makeEnv({ SIGHTENGINE_USER: 'u', SIGHTENGINE_SECRET: 's', HF_TOKEN: 'hf_x' });
+  globalThis.fetch = mockEngines({ se: 0.04, hf: 0.1, hfKind: 'real' });
+  const body = await (await worker.fetch(scanRequest({ proof: await proofHeader(env), body: { image_b64: TINY_B64 } }), env)).json();
+  assert.equal(body.verdict, 'حقيقية');
+  assert.equal(body.engines_responded, 2);
+  assert.equal(body.engines.find(e => e.name === 'huggingface').score_pct, 10);
+});
+
+test('محرك واحد فشل: يظهر مش متاح والتاني بيحكم', async () => {
+  const env = makeEnv({ SIGHTENGINE_USER: 'u', SIGHTENGINE_SECRET: 's', HF_TOKEN: 'hf_x' });
+  globalThis.fetch = mockEngines({ se: { status: 502, body: { status: { status: 'failure', error: { message: 'quota' } } } }, hf: 0.93 });
+  const body = await (await worker.fetch(scanRequest({ proof: await proofHeader(env), body: { image_b64: TINY_B64 } }), env)).json();
+  const se = body.engines.find(e => e.name === 'sightengine');
+  assert.equal(se.verdict, 'مش متاح');
+  assert.equal(se.score_pct, null);
+  assert.equal(body.engines.find(e => e.name === 'huggingface').score_pct, 93);
+  assert.equal(body.engines_responded, 1);
+  assert.equal(body.verdict, 'مولّدة بالذكاء الاصطناعي');
+});
+
+test('المحركين متضاربين: الحكم مش قادر أحكم مع سبب', async () => {
+  const env = makeEnv({ SIGHTENGINE_USER: 'u', SIGHTENGINE_SECRET: 's', HF_TOKEN: 'hf_x' });
+  globalThis.fetch = mockEngines({ se: 0.95, hf: 0.05 });
+  const body = await (await worker.fetch(scanRequest({ proof: await proofHeader(env), body: { image_b64: TINY_B64 } }), env)).json();
+  assert.equal(body.verdict, 'مش قادر أحكم');
+  assert.match(body.consensus.reason, /متضاربة/);
+});
+
+test('صورة أكبر من ٥ ميجا: 413', async () => {
+  const env = makeEnv({ SIGHTENGINE_USER: 'u', SIGHTENGINE_SECRET: 's' });
+  const big = Buffer.alloc(5 * 1024 * 1024 + 10).toString('base64');
+  const res = await worker.fetch(scanRequest({ proof: await proofHeader(env), body: { image_b64: big } }), env);
+  assert.equal(res.status, 413);
+});
+
+test('multipart: بيقبل الصورة من حقل image', async () => {
+  const env = makeEnv({ SIGHTENGINE_USER: 'u', SIGHTENGINE_SECRET: 's', HF_TOKEN: 'hf_x' });
+  globalThis.fetch = mockEngines({ se: 0.88, hf: 0.8 });
+  const fd = new FormData();
+  fd.append('image', new Blob([Buffer.from('abc')], { type: 'image/jpeg' }), 'x.jpg');
+  const req = new Request('https://p.example/v1/scan/image', { method: 'POST', headers: { Origin: ORIGIN, 'X-Aql-Proof': await proofHeader(env) }, body: fd });
+  const res = await worker.fetch(req, env);
+  assert.equal(res.status, 200);
+  const body = await res.json();
+  assert.equal(body.verdict, 'مولّدة بالذكاء الاصطناعي');
+  assert.equal(body.engines_responded, 2);
+});
+
+test('السقف اليومي لفحص الصور: 429 بعد استهلاك الحد', async () => {
+  const env = makeEnv({ SIGHTENGINE_USER: 'u', SIGHTENGINE_SECRET: 's', SIGHTENGINE_DAILY: '1' });
+  globalThis.fetch = mockEngines({ se: 0.9, hf: 0.9 });
+  const first = await worker.fetch(scanRequest({ proof: await proofHeader(env), body: { image_b64: TINY_B64 } }), env);
+  assert.equal(first.status, 200);
+  const second = await worker.fetch(scanRequest({ proof: await proofHeader(env), body: { image_b64: TINY_B64 } }), env);
+  assert.equal(second.status, 429);
+  assert.equal((await second.json()).verdict, 'مش قادر أحكم');
+});
+
+test('/health بيعلن عن محركات فحص الصور', async () => {
+  const env = makeEnv({ SIGHTENGINE_USER: 'u', SIGHTENGINE_SECRET: 's' });
+  const body = await (await worker.fetch(new Request('https://p.example/health', { headers: { Origin: ORIGIN } }), env)).json();
+  assert.equal(body.scan.image.enabled, true);
+  assert.deepEqual(body.scan.image.engines.map(e => e.name), ['sightengine', 'huggingface']);
+  assert.equal(body.scan.image.engines[0].enabled, true);
+  assert.equal(body.scan.image.engines[1].enabled, true);
+  assert.equal(body.scan.image.engines[1].via, 'space');
+});
+
+test('قراءة النسبة من رد الـSpace في الحالتين', () => {
+  assert.equal(scoreFromGradioSse(spaceSse(98.2, 'ai')), 0.982);
+  assert.equal(scoreFromGradioSse(spaceSse(1.0, 'real')), 0.01);
+  assert.equal(scoreFromGradioSse('event: complete\ndata: ["مفيش نسبة"]\n'), null);
+  assert.equal(scoreFromGradioSse(''), null);
 });
