@@ -595,82 +595,223 @@ export async function scanHash(rawHash) {
 }
 
 
-// ---- كشف الصور المولّدة بالـAI بموديل مفتوح على Hugging Face (من غير أي مزوّد مدفوع) ----
-// الموديل: umm-maybe/AI-image-detector (ViT مدرّب على صور AI مقابل صور حقيقية).
-const AI_IMAGE_MODELS = ['umm-maybe/AI-image-detector', 'Organika/sdxl-detector'];
+// ---- فحص الصور المولّدة بالـAI: أكتر من محرك، والحكم مجمّع ----
+// المحركين مجانيين ومن غير أي اشتراك مدفوع:
+//   ١) Sightengine — موديل genai. المفاتيح أسرار على الـWorker (SIGHTENGINE_USER / SIGHTENGINE_SECRET)
+//      ومش بتوصل للصفحة ولا للريبو.
+//   ٢) موديل مفتوح على Hugging Face شغّال على Space عام (wiltodelta/AI-image-detector) — من غير توكن
+//      ومن غير فلوس. (Inference Providers المدفوع مش مستخدم خالص.)
+// كل نتيجة لازم تكون من ردّ حقيقي؛ أي محرك فشل أو مش متظبط بيظهر «مش متاح» مش صفر.
+const SIGHTENGINE_CHECK_URL = 'https://api.sightengine.com/1.0/check.json';
+export const HF_SPACE = 'https://wiltodelta-ai-image-detector.hf.space';
+export const HF_SPACE_MODEL = 'wiltodelta/AI-image-detector';
+export const HF_SPACE_ENDPOINT = '/gradio_api/call/classify_image';
+export const IMAGE_SCAN_MAX_BYTES = 5 * 1024 * 1024;
+export const VERDICT_AI = 'مولّدة بالذكاء الاصطناعي';
+export const VERDICT_REAL = 'حقيقية';
+export const VERDICT_UNKNOWN = 'مش قادر أحكم';
+export const VERDICT_UNAVAILABLE = 'مش متاح';
+// فوق 65%: مولّدة · تحت 35%: حقيقية · بينهم: مش قادر أحكم
+export const AI_HI = 0.65;
+export const AI_LO = 0.35;
 
-export async function scanImage(env, body) {
-  const out = { verdict: 'unknown', score: 0, model: '', labels: [], sources: {}, reasons: [] };
-  let bytes = null;
-  if (body && typeof body.image_b64 === 'string' && body.image_b64) {
+export function verdictFor(score) {
+  if (!Number.isFinite(score)) return VERDICT_UNKNOWN;
+  if (score >= AI_HI) return VERDICT_AI;
+  if (score <= AI_LO) return VERDICT_REAL;
+  return VERDICT_UNKNOWN;
+}
+
+function base64ToBytes(b64) {
+  const clean = String(b64 || '').replace(/^data:[^,]*,/, '');
+  const bin = atob(clean);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
+export async function imageInputFromBody(body) {
+  if (!body || typeof body !== 'object') return { error: 'no_input' };
+  if (typeof body.image_b64 === 'string' && body.image_b64) {
     try {
-      const bin = atob(body.image_b64.replace(/^data:[^,]*,/, ''));
-      bytes = Uint8Array.from(bin, c => c.charCodeAt(0));
+      const bytes = base64ToBytes(body.image_b64);
+      if (!bytes.length) return { error: 'no_input' };
+      return { bytes, contentType: String(body.content_type || body.contentType || 'application/octet-stream') };
     } catch (e) {
-      out.reasons.push({ id: 'bad_base64', weight: 0, detail: 'الصورة مش base64 صالح' });
-      return out;
+      return { error: 'bad_base64' };
     }
-  } else if (body && typeof body.url === 'string' && body.url) {
-    const r = await fetchText(body.url, 8000);
-    if (!r.ok) {
-      out.sources.image = { ok: false, error: r.error || ('http ' + r.status) };
-      return out;
-    }
-    bytes = new TextEncoder().encode(r.text);
-    out.sources.image = { ok: true, bytes: bytes.length };
-  } else {
-    out.reasons.push({ id: 'no_input', weight: 0, detail: 'ابعت url أو image_b64' });
-    return out;
   }
+  return { error: 'no_input' };
+}
 
-  const token = env.HF_TOKEN || '';
-  const model = String((body && body.model) || AI_IMAGE_MODELS[0]);
-  if (!AI_IMAGE_MODELS.includes(model)) {
-    out.reasons.push({ id: 'model_not_allowed', weight: 0, detail: 'الموديل مش في القايمة: ' + AI_IMAGE_MODELS.join(' / ') });
-    return out;
-  }
-  out.model = model;
-
+async function withTimeout(ms, fn) {
   const ctl = new AbortController();
-  const timer = setTimeout(() => ctl.abort(), 20000);
-  try {
-    const res = await fetch('https://router.huggingface.co/hf-inference/models/' + model, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/octet-stream', ...(token ? { Authorization: 'Bearer ' + token } : {}) },
-      body: bytes,
-      signal: ctl.signal
-    });
-    const text = await res.text();
-    if (!res.ok) {
-      out.sources.huggingface = { ok: false, status: res.status, error: text.slice(0, 200) };
-      return out;
-    }
-    let j;
-    try { j = JSON.parse(text); } catch (e) {
-      out.sources.huggingface = { ok: false, error: 'bad json' };
-      return out;
-    }
-    const arr = Array.isArray(j) ? (Array.isArray(j[0]) ? j[0] : j) : [];
-    const labels = arr.map(x => ({ label: String(x.label), score: Number(x.score) })).filter(x => Number.isFinite(x.score));
-    labels.sort((a, b) => b.score - a.score);
-    out.labels = labels;
-    out.sources.huggingface = { ok: true, status: res.status, token: !!token };
-    const ai = labels.find(l => /artificial|fake|ai|generated|sdxl|diffusion/i.test(l.label));
-    const real = labels.find(l => /human|real|photo|authentic/i.test(l.label));
-    const top = ai && (!real || ai.score >= real.score) ? ai : (real || ai);
-    if (top) {
-      out.score = Math.round(top.score * 100);
-      out.verdict = top === ai ? 'ai_generated' : 'real_photo';
-      out.reasons.push({ id: top === ai ? 'model_says_ai' : 'model_says_real', weight: out.score, detail: top.label + ' بثقة ' + out.score + '%' });
-    }
-    out.note = 'النتيجة من موديل مفتوح على Hugging Face، مش حكم قاطع؛ الصور المعدّلة أو المضغوطة بتقلل الدقة.';
-    return out;
-  } catch (e) {
-    out.sources.huggingface = { ok: false, error: String((e && e.name) || e) };
-    return out;
-  } finally {
-    clearTimeout(timer);
+  const timer = setTimeout(() => ctl.abort(), ms);
+  try { return await fn(ctl.signal); } finally { clearTimeout(timer); }
+}
+
+// المحرك ١: Sightengine — models=genai بيرجّع type.ai_generated (٠..١)
+async function sightengineEngine(env, input) {
+  const user = String(env.SIGHTENGINE_USER || '');
+  const secret = String(env.SIGHTENGINE_SECRET || '');
+  const name = 'sightengine';
+  if (!user || !secret) {
+    return { name, verdict: VERDICT_UNAVAILABLE, score_pct: null, error: { code: 'not_configured', message: 'مفاتيح Sightengine مش متظبطة' } };
   }
+  const fd = new FormData();
+  fd.append('models', 'genai');
+  fd.append('api_user', user);
+  fd.append('api_secret', secret);
+  fd.append('media', new Blob([input.bytes], { type: input.contentType || 'application/octet-stream' }), input.filename || 'image');
+  const t0 = Date.now();
+  try {
+    return await withTimeout(20000, async (signal) => {
+      const res = await fetch(SIGHTENGINE_CHECK_URL, { method: 'POST', body: fd, signal });
+      const text = await res.text();
+      let j = null;
+      try { j = JSON.parse(text); } catch (e) { j = null; }
+      const st = j ? (typeof j.status === 'string' ? j.status : (j.status && j.status.status)) : null;
+      if (!res.ok || !j || st === 'failure' || j.error) {
+        const why = (j && ((j.error && j.error.message) || (j.status && j.status.error && j.status.error.message))) || ('http ' + res.status);
+        return { name, verdict: VERDICT_UNAVAILABLE, score_pct: null, error: { code: 'upstream', message: String(why).slice(0, 140) } };
+      }
+      const raw = j && j.type ? Number(j.type.ai_generated) : NaN;
+      const score = Number.isFinite(raw) ? Math.min(1, Math.max(0, raw)) : null;
+      return { name, verdict: verdictFor(score), score_pct: score === null ? null : Math.round(score * 100), ms: Date.now() - t0, model: 'genai' };
+    });
+  } catch (e) {
+    return { name, verdict: VERDICT_UNAVAILABLE, score_pct: null, error: { code: 'network', message: String((e && e.name) || e) } };
+  }
+}
+
+// المحرك ٢: Hugging Face Inference API — موديل تصنيف بيرجّع [{label, score}]
+function aiScoreFromLabels(labels) {
+  const arr = (Array.isArray(labels) ? labels : []).filter(x => x && Number.isFinite(Number(x.score)));
+  if (!arr.length) return null;
+  const norm = arr.map(x => ({ label: String(x.label || '').toLowerCase(), score: Number(x.score) }));
+  const ai = norm.find(x => /artificial|fake|ai|generated|sdxl|diffusion|machine/.test(x.label));
+  const real = norm.find(x => /human|real|photo|authentic|natural/.test(x.label));
+  if (ai && real) return ai.score >= real.score ? ai.score : 1 - real.score;
+  if (ai) return ai.score;
+  if (real) return 1 - real.score;
+  return null;
+}
+
+// نسبة الاحتمال من رد الـSpace (SSE بتاع Gradio): «Likely AI-generated (98.2%)»
+// أو «Likely real / non-AI (1.0% synthetic probability)» — الاتنين الرقم فيه نسبة التوليد.
+export function scoreFromGradioSse(sse) {
+  const lines = String(sse || '').split(/\r?\n/);
+  for (const line of lines) {
+    if (!line.startsWith('data:')) continue;
+    const payload = line.slice(5).trim();
+    if (!payload || payload === 'null') continue;
+    let arr = null;
+    try { arr = JSON.parse(payload); } catch (e) { continue; }
+    if (!Array.isArray(arr) || !arr.length) continue;
+    const first = arr[0];
+    const text = typeof first === 'string' ? first : (first && typeof first === 'object' ? JSON.stringify(first) : '');
+    const m = text.match(/(\d+(?:\.\d+)?)\s*%/);
+    if (!m) continue;
+    const pct = Number(m[1]);
+    if (!Number.isFinite(pct)) continue;
+    return Math.min(1, Math.max(0, pct / 100));
+  }
+  return null;
+}
+
+// المحرك ٢: موديل مفتوح على Hugging Face Space (Gradio API) — من غير توكن ولا فلوس.
+// المسار: رفع الصورة → تشغيل classify_image → قراءة نسبة التوليد من الرد.
+async function huggingfaceEngine(env, input) {
+  const name = 'huggingface';
+  const t0 = Date.now();
+  const ct = input.contentType && /^image\//i.test(input.contentType) ? input.contentType : 'image/jpeg';
+  let lastErr = null;
+  try {
+    const score = await withTimeout(45000, async (signal) => {
+      const fd = new FormData();
+      fd.append('files', new File([input.bytes], 'image', { type: ct }));
+      const up = await fetch(HF_SPACE + '/gradio_api/upload', { method: 'POST', body: fd, signal });
+      const upText = await up.text();
+      if (!up.ok) throw new Error('upload http ' + up.status);
+      let paths = null;
+      try { paths = JSON.parse(upText); } catch (e) { paths = null; }
+      const path = Array.isArray(paths) ? paths[0] : null;
+      if (!path) throw new Error('الرفع مرجّعش مسار');
+      const call = await fetch(HF_SPACE + HF_SPACE_ENDPOINT, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ data: [{ path, meta: { _type: 'gradio.FileData' } }] }),
+        signal
+      });
+      const callText = await call.text();
+      if (!call.ok) throw new Error('call http ' + call.status);
+      let eventId = null;
+      try { eventId = (JSON.parse(callText) || {}).event_id || null; } catch (e) { eventId = null; }
+      if (!eventId) throw new Error('مفيش event_id من الـSpace');
+      const out = await fetch(HF_SPACE + HF_SPACE_ENDPOINT + '/' + encodeURIComponent(eventId), { signal });
+      if (!out.ok) throw new Error('stream http ' + out.status);
+      const sse = await out.text();
+      const sc = scoreFromGradioSse(sse);
+      if (sc === null) throw new Error('الرد مفيهوش نسبة مفهومة');
+      return sc;
+    });
+    return { name, verdict: verdictFor(score), score_pct: Math.round(score * 100), ms: Date.now() - t0, model: HF_SPACE_MODEL };
+  } catch (e) {
+    lastErr = { code: 'upstream', message: String((e && e.message) || e).slice(0, 140) };
+  }
+  return { name, verdict: VERDICT_UNAVAILABLE, score_pct: null, error: lastErr || { code: 'unknown', message: 'مفيش رد' } };
+}
+
+export function consensusOf(results) {
+  const ok = results.filter(r => Number.isFinite(r.score_pct));
+  if (!ok.length) {
+    return { verdict: VERDICT_UNKNOWN, score_pct: null, ai_generated: null, engines_responded: 0, reason: 'مفيش محرك رد بنتيجة' };
+  }
+  const scores = ok.map(r => r.score_pct / 100);
+  const mean = scores.reduce((a, b) => a + b, 0) / scores.length;
+  const spread = Math.max(...scores) - Math.min(...scores);
+  const verdict = spread > 0.5 ? VERDICT_UNKNOWN : verdictFor(mean);
+  return {
+    verdict,
+    score_pct: Math.round(mean * 100),
+    ai_generated: Math.round(mean * 1000) / 1000,
+    engines_responded: ok.length,
+    reason: spread > 0.5 ? 'المحركات متضاربة (فرق أكبر من ٥٠ نقطة)' : null
+  };
+}
+
+export async function scanImage(env, input) {
+  const checked_at = new Date().toISOString();
+  const empty = {
+    ok: false, verdict: VERDICT_UNKNOWN, ai_generated: null, score_pct: null,
+    models_used: [], engines: [], engines_responded: 0, checked_at
+  };
+  if (!input || !input.bytes || !input.bytes.length) {
+    return { ...empty, error: { code: 'no_input', message: 'ابعت صورة (multipart أو image_b64).' } };
+  }
+  if (input.bytes.length > IMAGE_SCAN_MAX_BYTES) {
+    return { ...empty, error: { code: 'too_large', message: 'الصورة أكبر من ٥ ميجا.' } };
+  }
+  const results = await Promise.all([
+    sightengineEngine(env, input),
+    huggingfaceEngine(env, input)
+  ]);
+  const con = consensusOf(results);
+  const models_used = results.filter(r => Number.isFinite(r.score_pct)).map(r => r.name + ':' + (r.model || ''));
+  return {
+    ok: con.engines_responded > 0,
+    verdict: con.verdict,
+    ai_generated: con.ai_generated,
+    score_pct: con.score_pct,
+    consensus: con,
+    engines: results,
+    engines_responded: con.engines_responded,
+    engines_total: results.length,
+    models_used,
+    bytes: input.bytes.length,
+    checked_at,
+    note: 'الحكم مجمّع من المحركات اللي ردّت بس. المحركات اللي فشلت أو مش متظبطة بتظهر «مش متاح». الصور المعدّلة أو المضغوطة ممكن تقل ثقة الموديلات.'
+  };
 }
 
 // ---- عدادات ساخنة في ذاكرة الـisolate، والسكب على KV كل شوية ----
@@ -962,6 +1103,17 @@ export default {
           imageDaily: num(env.IMAGE_DAILY, 40)
         },
         images: { enabled: !!env.AI, models: Object.keys(IMAGE_MODELS), aspects: Object.keys(ASPECTS) },
+        scan: {
+          image: {
+            enabled: true,
+            engines: [
+              { name: 'sightengine', enabled: !!(env.SIGHTENGINE_USER && env.SIGHTENGINE_SECRET), models: ['genai'] },
+              { name: 'huggingface', enabled: true, models: [HF_SPACE_MODEL], via: 'space' }
+            ],
+            maxBytes: IMAGE_SCAN_MAX_BYTES,
+            daily: num(env.SIGHTENGINE_DAILY, 80)
+          }
+        },
         pinning: { imageAlwaysPins: true, field: 'pin' },
         providers: Object.keys(PROVIDERS).filter(k => keysFor(env, PROVIDERS[k]).length > 0),
         keyCounts: Object.fromEntries(Object.keys(PROVIDERS).map(k => [k, keysFor(env, PROVIDERS[k]).length])),
@@ -994,7 +1146,7 @@ export default {
     const isScan = url.pathname.startsWith('/v1/scan/') || url.pathname.startsWith('/scan/');
     const isAdmin = url.pathname === '/v1/admin/verify';
     if (request.method !== 'POST' || (!isChat && !isImage && !isScan && !isAdmin)) {
-      return json({ error: { message: 'استخدم POST على /v1/chat/completions أو /v1/images أو /v1/scan/url أو /v1/scan/hash' } }, 404, cors);
+      return json({ error: { message: 'استخدم POST على /v1/chat/completions أو /v1/images أو /v1/scan/url أو /v1/scan/image أو /v1/scan/hash' } }, 404, cors);
     }
 
     // CORS طبقة واحدة بس، مش التحقق الأساسي
@@ -1042,9 +1194,63 @@ export default {
       }, 200, cors);
     }
 
+    // فحص صورة: نقبل multipart (حقل image أو file) أو JSON فيه image_b64، والسقف ٥ ميجا
+    const isScanImage = url.pathname === '/v1/scan/image' || url.pathname === '/scan/image';
+    if (isScanImage) {
+      const ctype = String(request.headers.get('Content-Type') || '').toLowerCase();
+      let input = null;
+      if (ctype.startsWith('multipart/form-data')) {
+        const declared = num(request.headers.get('Content-Length'), 0);
+        if (declared > IMAGE_SCAN_MAX_BYTES + 8192) {
+          return json({ error: { message: 'الصورة أكبر من ٥ ميجا.' } }, 413, cors);
+        }
+        let form = null;
+        try { form = await request.formData(); } catch (e) {
+          return json({ error: { message: 'multipart غلط' } }, 400, cors);
+        }
+        const file = form.get('image') || form.get('file') || form.get('media');
+        if (!file || typeof file !== 'object' || typeof file.arrayBuffer !== 'function') {
+          return json({ error: { message: 'مفيش صورة في الطلب (اسم الحقل: image أو file).' } }, 400, cors);
+        }
+        const buf = new Uint8Array(await file.arrayBuffer());
+        if (buf.length > IMAGE_SCAN_MAX_BYTES) {
+          return json({ error: { message: 'الصورة أكبر من ٥ ميجا.' } }, 413, cors);
+        }
+        input = { bytes: buf, contentType: file.type || 'application/octet-stream', filename: file.name || 'image' };
+      } else {
+        const raw = await request.text();
+        // base64 بياخد حوالي ٤/٣ الحجم، فالسقف هنا أوسع شوية
+        if (raw.length > Math.ceil(IMAGE_SCAN_MAX_BYTES * 4 / 3) + 8192) {
+          return json({ error: { message: 'الصورة أكبر من ٥ ميجا.' } }, 413, cors);
+        }
+        let imgBody = null;
+        try { imgBody = JSON.parse(raw); } catch (e) {
+          return json({ error: { message: 'JSON غلط' } }, 400, cors);
+        }
+        const got = await imageInputFromBody(imgBody);
+        if (got.error) {
+          return json({ error: { message: got.error === 'bad_base64' ? 'الصورة مش base64 صالح' : 'ابعت صورة multipart أو image_b64' } }, 400, cors);
+        }
+        if (got.bytes.length > IMAGE_SCAN_MAX_BYTES) {
+          return json({ error: { message: 'الصورة أكبر من ٥ ميجا.' } }, 413, cors);
+        }
+        input = got;
+      }
+      // سقف يومي على البروكسي كله عشان الخطة المجانية (٥٠٠ عملية/يوم عند Sightengine)
+      const quota = await hotBump(env, 'q:sightengine:' + dayKey(), num(env.SIGHTENGINE_DAILY, 80), 172800, st);
+      if (!quota.ok) {
+        return json({
+          verdict: VERDICT_UNKNOWN, ai_generated: null, score_pct: null, models_used: [],
+          checked_at: new Date().toISOString(),
+          error: { message: 'وصلنا سقف فحص الصور النهاردة. جرّب بكرة.' }
+        }, 429, cors);
+      }
+      const r = await scanImage(env, input);
+      return json(r, 200, { ...cors, 'X-Aql-Kv': kvHeader(st) });
+    }
+
     const text = await request.text();
-    const cap = isScan && url.pathname.endsWith('/scan/image') ? 3 * 1024 * 1024 : MAX_BODY_BYTES;
-    if (text.length > cap) {
+    if (text.length > MAX_BODY_BYTES) {
       return json({ error: { message: 'الطلب أكبر من المسموح (٦٤ كيلو).' } }, 413, cors);
     }
 
@@ -1058,10 +1264,6 @@ export default {
 
     if (url.pathname === '/v1/scan/url' || url.pathname === '/scan/url') {
       const r = await scanUrl(String(body.url || ''));
-      return json(r, 200, { ...cors, 'X-Aql-Kv': kvHeader(st) });
-    }
-    if (url.pathname === '/v1/scan/image' || url.pathname === '/scan/image') {
-      const r = await scanImage(env, body);
       return json(r, 200, { ...cors, 'X-Aql-Kv': kvHeader(st) });
     }
     if (url.pathname === '/v1/scan/hash' || url.pathname === '/scan/hash') {
