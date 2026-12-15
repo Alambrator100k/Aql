@@ -26,9 +26,13 @@ PROOF_DIFFICULTY = "4"
 PER_KEY_DAILY = "150"
 GLOBAL_DAILY = "800"
 PER_IP_MINUTE = "20"
+# سقف فحص الصور اليومي على البروكسي كله (خطة Sightengine المجانية: ٥٠٠ عملية/يوم)
+SIGHTENGINE_DAILY = "80"
 
 # المفاتيح بتتحط كـsecrets ومش بتتكتب هنا:
 #   wrangler secret put GROQ_API_KEY
 #   wrangler secret put GEMINI_API_KEY
 #   wrangler secret put OPENROUTER_API_KEY
 #   wrangler secret put COHERE_API_KEY
+#   wrangler secret put SIGHTENGINE_USER     # api_user بتاع Sightengine
+#   wrangler secret put SIGHTENGINE_SECRET   # api_secret بتاع Sightengine
