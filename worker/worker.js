@@ -454,6 +454,107 @@ export async function teamCymruHash(hash) {
   return { ok: true, known: true, lastSeen: Number.isFinite(ts) ? new Date(ts * 1000).toISOString() : null, detections: Number.isFinite(days) ? days : null };
 }
 
+// ---- مصادر فحص الملفات بالبصمة: كل واحد بيرجع صف واحد في sources ----
+async function fetchJson(url, opts, ms = 9000) {
+  const ctl = new AbortController();
+  const t = setTimeout(() => ctl.abort(), ms);
+  try {
+    const r = await fetch(url, { ...opts, signal: ctl.signal });
+    const text = await r.text();
+    let j = null;
+    try { j = JSON.parse(text); } catch (e) { j = null; }
+    return { status: r.status, ok: r.ok, json: j, text };
+  } catch (e) {
+    return { status: 0, ok: false, json: null, text: '', error: String((e && e.name) || e) };
+  } finally { clearTimeout(t); }
+}
+
+// Hybrid Analysis (CrowdStrike Falcon Sandbox): بحث بالبصمة
+async function hybridAnalysisHash(key, hash) {
+  const body = new URLSearchParams({ hash });
+  const r = await fetchJson('https://www.hybrid-analysis.com/api/v2/search/hash', {
+    method: 'POST',
+    headers: { 'api-key': key, 'User-Agent': 'Falcon Sandbox', 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: body.toString()
+  });
+  if (r.status === 404) return { ok: true, verdict: 'مش معروف', detail: 'البصمة مش موجودة عندهم' };
+  if (!r.ok) return { ok: false, error: 'http ' + r.status };
+  const j = r.json;
+  const first = Array.isArray(j) ? j[0] : (j && j[0]) || null;
+  if (!first) return { ok: true, verdict: 'مش معروف', detail: 'مفيش تقرير للبصمة' };
+  const verdict = String(first.verdict || first.threat_verdict || '').toLowerCase();
+  const score = Number(first.threat_score);
+  const av = Number(first.av_detect);
+  const malicious = /malicious|suspicious/.test(verdict) || (Number.isFinite(score) && score >= 50);
+  return {
+    ok: true,
+    verdict: malicious ? 'خبيث' : 'نظيف',
+    detail: (Number.isFinite(av) ? av + ' محرك كشفه' : (first.threat_score ? 'threat score ' + first.threat_score : 'تقرير موجود')) +
+      (first.vx_family ? ' — عائلة: ' + String(first.vx_family).slice(0, 30) : ''),
+    malicious
+  };
+}
+
+// MetaDefender Cloud: /v4/hash/{hash}
+async function metaDefenderHash(key, hash) {
+  const r = await fetchJson('https://api.metadefender.com/v4/hash/' + encodeURIComponent(hash), {
+    headers: { apikey: key }
+  });
+  if (r.status === 404) return { ok: true, verdict: 'مش معروف', detail: 'البصمة مش موجودة عندهم' };
+  if (!r.ok) return { ok: false, error: 'http ' + r.status };
+  const sr = (r.json && r.json.scan_results) || {};
+  const res = String(sr.scan_all_result_a || '');
+  const detected = Number(sr.total_detected_avs);
+  const total = Number(sr.total_avs);
+  const malicious = /infected|malicious/i.test(res) || (Number.isFinite(detected) && detected > 0);
+  return {
+    ok: true,
+    verdict: malicious ? 'خبيث' : (res ? 'نظيف' : 'مش معروف'),
+    detail: Number.isFinite(detected) && Number.isFinite(total) ? detected + ' من ' + total + ' محرك' : (res || 'رد من غير أرقام'),
+    malicious
+  };
+}
+
+// Kaspersky OpenTIP: /api/v1/search/hash
+async function openTipHash(key, hash) {
+  const r = await fetchJson('https://opentip.kaspersky.com/api/v1/search/hash?request=' + encodeURIComponent(hash), {
+    headers: { 'x-api-key': key, 'Accept': 'application/json' }
+  });
+  if (r.status === 404) return { ok: true, verdict: 'مش معروف', detail: 'البصمة مش موجودة عندهم' };
+  if (!r.ok) return { ok: false, error: 'http ' + r.status };
+  const j = r.json || {};
+  const zone = String(j.Zone || '');
+  const malicious = /red|orange/i.test(zone);
+  const counts = (j.FileGeneralInfo && j.FileGeneralInfo.FileStatus) || {};
+  return {
+    ok: true,
+    verdict: zone ? (malicious ? 'خبيث' : 'نظيف') : 'مش معروف',
+    detail: zone ? 'منطقة ' + zone : 'رد من غير تصنيف',
+    malicious
+  };
+}
+
+// MalwareBazaar (abuse.ch): POST data=query&hash=
+async function malwareBazaarHash(key, hash) {
+  const r = await fetchJson('https://mb-api.abuse.ch/api/v1/', {
+    method: 'POST',
+    headers: { 'Auth-Key': key, 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ query: 'get_info', hash }).toString()
+  }, 10000);
+  if (!r.ok) return { ok: false, error: 'http ' + r.status };
+  const st = String((r.json && r.json.query_status) || '');
+  if (st === 'hash_not_found') return { ok: true, verdict: 'مش معروف', detail: 'البصمة مش موجودة عندهم' };
+  if (st !== 'ok') return { ok: false, error: st || 'رد غير متوقع' };
+  const d = (r.json.data && r.json.data[0]) || {};
+  return {
+    ok: true,
+    verdict: 'خبيث',
+    detail: [d.signature || d.file_type_mime || 'عينة مسجلة', d.first_seen ? 'أول ظهور ' + String(d.first_seen).slice(0, 10) : ''].filter(Boolean).join(' — '),
+    malicious: true,
+    tags: Array.isArray(d.tags) ? d.tags.slice(0, 5) : []
+  };
+}
+
 export async function scanFileMulti(env, body, st) {
   const t0 = Date.now();
   // البصمة ممكن تيجي md5 أو sha1 أو sha256 في أي حقل، والنوع بيتحدد من الطول.
@@ -480,7 +581,7 @@ export async function scanFileMulti(env, body, st) {
     return { ...out, ok: false, error: { code: 'bad_hash', message: 'لازم بصمة MD5 (32) أو SHA-1 (40) أو SHA-256 (64) بالهيكس.' } };
   }
 
-  const cacheKey = 'scanfile:v4:' + hash;
+  const cacheKey = 'scanfile:v5:' + hash;
   try {
     const hit = await kvGet(env, cacheKey, st);
     if (hit) {
@@ -544,14 +645,43 @@ export async function scanFileMulti(env, body, st) {
     }
   }
 
-  // 3) Hybrid Analysis (بحث بالبصمة) — محتاج مفتاح
+  // 3) Hybrid Analysis
   if (!env.HYBRID_API_KEY) notConfigured('hybrid-analysis', 'HYBRID_API_KEY');
-  // 4) MetaDefender Cloud — محتاج مفتاح
+  else {
+    const s0 = Date.now();
+    try {
+      const r = await hybridAnalysisHash(env.HYBRID_API_KEY, hash);
+      add('hybrid-analysis', r.ok, r.ok ? r.verdict : 'مش متاح', r.ok ? r.detail : null, Date.now() - s0, r.ok ? null : String(r.error || '').slice(0, 90));
+    } catch (e) { add('hybrid-analysis', false, 'مش متاح', null, Date.now() - s0, String((e && e.message) || e).slice(0, 90)); }
+  }
+  // 4) MetaDefender Cloud
   if (!env.METADEFENDER_API_KEY) notConfigured('metadefender', 'METADEFENDER_API_KEY');
-  // 5) Kaspersky OpenTIP — محتاج مفتاح
+  else {
+    const s0 = Date.now();
+    try {
+      const r = await metaDefenderHash(env.METADEFENDER_API_KEY, hash);
+      add('metadefender', r.ok, r.ok ? r.verdict : 'مش متاح', r.ok ? r.detail : null, Date.now() - s0, r.ok ? null : String(r.error || '').slice(0, 90));
+    } catch (e) { add('metadefender', false, 'مش متاح', null, Date.now() - s0, String((e && e.message) || e).slice(0, 90)); }
+  }
+  // 5) Kaspersky OpenTIP
   if (!env.OPENTIP_API_KEY) notConfigured('kaspersky-opentip', 'OPENTIP_API_KEY');
-  // 6) MalwareBazaar (abuse.ch) — محتاج Auth-Key
+  else {
+    const s0 = Date.now();
+    try {
+      const r = await openTipHash(env.OPENTIP_API_KEY, hash);
+      add('kaspersky-opentip', r.ok, r.ok ? r.verdict : 'مش متاح', r.ok ? r.detail : null, Date.now() - s0, r.ok ? null : String(r.error || '').slice(0, 90));
+    } catch (e) { add('kaspersky-opentip', false, 'مش متاح', null, Date.now() - s0, String((e && e.message) || e).slice(0, 90)); }
+  }
+  // 6) MalwareBazaar (abuse.ch)
   if (!env.ABUSE_CH_AUTH_KEY) notConfigured('malwarebazaar', 'ABUSE_CH_AUTH_KEY');
+  else {
+    const s0 = Date.now();
+    try {
+      const r = await malwareBazaarHash(env.ABUSE_CH_AUTH_KEY, hash);
+      add('malwarebazaar', r.ok, r.ok ? r.verdict : 'مش متاح', r.ok ? r.detail : null, Date.now() - s0, r.ok ? null : String(r.error || '').slice(0, 90));
+      if (r.ok && r.tags && r.tags.length) out.file.tags = [...new Set([...(out.file.tags || []), ...r.tags])].slice(0, 10);
+    } catch (e) { add('malwarebazaar', false, 'مش متاح', null, Date.now() - s0, String((e && e.message) || e).slice(0, 90)); }
+  }
 
   // الحكم: من المحركات بس
   const flagged = out.engines.flagged || out.sources.some(x => x.ok && x.verdict === 'خبيث');
