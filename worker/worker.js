@@ -433,6 +433,141 @@ async function rdapAgeDays(domain) {
 }
 
 
+// ---------- /v1/scan/file: فحص ملف ببصمته على أكتر من مصدر ----------
+// كل مصدر بيظهر في صف لوحده، واللي مش متظبط أو مردّش بياخد ok:false ومش بيوقف الرد.
+// الحكم النهائي من المحركات بس — مفيش أي درجة محلية.
+const SCAN_FILE_CACHE_HOURS = 6;
+
+// Team Cymru Malware Hash Registry: DNS TXT، مجاني ومن غير مفتاح.
+// الرد وقت آخر مشاهدة + عدد الأيام اللي المحرك شافه فيها.
+export async function teamCymruHash(hash) {
+  const name = hash + '.malware.hash.cymru.com';
+  const txt = await dohLookup(name, 'TXT');
+  const a = await dohLookup(name, 'A');
+  const known = (a.values || []).some(v => String(v).startsWith('127.0.0.2'));
+  if (!txt.ok) return { ok: false, error: txt.error || 'dns fail' };
+  const line = (txt.values || []).map(v => String(v).replace(/"/g, '')).find(Boolean) || '';
+  const parts = line.trim().split(/\s+/);
+  const ts = Number(parts[0]);
+  const days = Number(parts[1]);
+  if (!known && !Number.isFinite(days)) return { ok: true, known: false };
+  return { ok: true, known: true, lastSeen: Number.isFinite(ts) ? new Date(ts * 1000).toISOString() : null, detections: Number.isFinite(days) ? days : null };
+}
+
+export async function scanFileMulti(env, body, st) {
+  const t0 = Date.now();
+  // البصمة ممكن تيجي md5 أو sha1 أو sha256 في أي حقل، والنوع بيتحدد من الطول.
+  const norm = (v) => String(v || '').trim().toLowerCase();
+  const isHex = (h, n) => new RegExp('^[a-f0-9]{' + n + '}$').test(h);
+  const given = {
+    md5: norm(body && body.md5),
+    sha1: norm(body && body.sha1),
+    sha256: norm(body && body.sha256)
+  };
+  const any = norm(body && body.hash);
+  const sha256 = isHex(given.sha256, 64) ? given.sha256 : (isHex(any, 64) ? any : '');
+  const sha1 = isHex(given.sha1, 40) ? given.sha1 : (isHex(any, 40) ? any : '');
+  const md5 = isHex(given.md5, 32) ? given.md5 : (isHex(any, 32) ? any : '');
+  const hash = sha256 || sha1 || md5 || norm(body && (body.hash || body.sha256 || body.sha1 || body.md5));
+  const out = {
+    ok: true, hash, hashes: { md5: md5 || null, sha1: sha1 || null, sha256: sha256 || null }, verdict: 'مش معروف',
+    engines: { total: 0, malicious: 0, flagged: 0 },
+    detections: [], sources: [],
+    file: { names: [], first_seen: null, last_seen: null, size: Number.isFinite(Number(body && body.size)) ? Number(body.size) : null, type: (body && body.type) || null, tags: [] },
+    quota: { cached: false, cache_hours: SCAN_FILE_CACHE_HOURS }, note: ''
+  };
+  if (!sha256 && !sha1 && !md5) {
+    return { ...out, ok: false, error: { code: 'bad_hash', message: 'لازم بصمة MD5 (32) أو SHA-1 (40) أو SHA-256 (64) بالهيكس.' } };
+  }
+
+  const cacheKey = 'scanfile:v4:' + hash;
+  try {
+    const hit = await kvGet(env, cacheKey, st);
+    if (hit) {
+      const c = JSON.parse(hit);
+      c.quota = { ...(c.quota || {}), cached: true, cache_hours: SCAN_FILE_CACHE_HOURS };
+      return c;
+    }
+  } catch (e) {}
+
+  const add = (name, ok, verdict, detail, ms, note) => out.sources.push({ name, ok, verdict: verdict || null, detail: detail || null, ms: ms || 0, note: note || null });
+  const notConfigured = (name, envName) => add(name, false, 'مش متاح', null, 0, 'المفتاح مش متظبط (' + envName + ')');
+
+  // 1) VirusTotal
+  {
+    const s0 = Date.now();
+    try {
+      const vt = await scanVirusTotalHash(env, hash, st);
+      const eng = (vt && vt.engines) || {};
+      if (vt && vt.ok) {
+        add('virustotal', true, vt.verdict || null, (eng.flagged || 0) + ' محرك من ' + (eng.total || 0), Date.now() - s0, null);
+        out.engines.total += Number(eng.total || 0);
+        out.engines.malicious += Number(eng.malicious || 0);
+        out.engines.flagged += Number(eng.flagged || 0);
+        for (const d of (vt.detections || [])) out.detections.push({ engine: d.engine || d.category || 'vt', result: d.result || '' });
+        if (vt.names && vt.names.length) out.file.names = vt.names.slice(0, 10);
+        if (vt.first_seen) out.file.first_seen = vt.first_seen;
+        if (vt.last_seen) out.file.last_seen = vt.last_seen;
+        if (vt.type_description && !out.file.type) out.file.type = vt.type_description;
+        if (vt.tags && vt.tags.length) out.file.tags = vt.tags.slice(0, 10);
+      } else {
+        const msg = (vt && vt.error && vt.error.message) || 'مردّش';
+        add('virustotal', false, 'مش متاح', null, Date.now() - s0, msg.slice(0, 90));
+      }
+    } catch (e) {
+      add('virustotal', false, 'مش متاح', null, Date.now() - s0, String((e && e.message) || e).slice(0, 90));
+    }
+  }
+
+  // 2) Team Cymru Malware Hash Registry — DNS، من غير مفتاح
+  // القايمة مبنية على MD5، واسم الـDNS أقصى طوله ٦٣ حرف، فSHA-256 (٦٤ حرف) مستحيل يتسأل عنها أصلًا.
+  const mhrHash = md5 || (hash.length === 32 ? hash : '');
+  if (!mhrHash) {
+    add('team-cymru-mhr', true, 'مش معروف', null, 0, 'القايمة بتشتغل بـMD5 بس — ابعت md5 في الطلب عشان تتسأل');
+  } else {
+    const s0 = Date.now();
+    try {
+      const tc = await teamCymruHash(mhrHash);
+      if (tc.ok) {
+        if (tc.known) {
+          add('team-cymru-mhr', true, 'خبيث', 'شوهد في ' + (tc.detections || 0) + ' يوم محرك', Date.now() - s0, null);
+          // أرقام engines بتاعة VirusTotal بس — عشان اللي فوق يطابق صف VirusTotal بالحرف
+          if (tc.lastSeen) out.file.last_seen = out.file.last_seen || tc.lastSeen;
+        } else {
+          add('team-cymru-mhr', true, 'مش معروف', 'البصمة مش موجودة في القايمة', Date.now() - s0, null);
+        }
+      } else {
+        add('team-cymru-mhr', false, 'مش متاح', null, Date.now() - s0, String(tc.error || 'dns fail').slice(0, 90));
+      }
+    } catch (e) {
+      add('team-cymru-mhr', false, 'مش متاح', null, Date.now() - s0, String((e && e.message) || e).slice(0, 90));
+    }
+  }
+
+  // 3) Hybrid Analysis (بحث بالبصمة) — محتاج مفتاح
+  if (!env.HYBRID_API_KEY) notConfigured('hybrid-analysis', 'HYBRID_API_KEY');
+  // 4) MetaDefender Cloud — محتاج مفتاح
+  if (!env.METADEFENDER_API_KEY) notConfigured('metadefender', 'METADEFENDER_API_KEY');
+  // 5) Kaspersky OpenTIP — محتاج مفتاح
+  if (!env.OPENTIP_API_KEY) notConfigured('kaspersky-opentip', 'OPENTIP_API_KEY');
+  // 6) MalwareBazaar (abuse.ch) — محتاج Auth-Key
+  if (!env.ABUSE_CH_AUTH_KEY) notConfigured('malwarebazaar', 'ABUSE_CH_AUTH_KEY');
+
+  // الحكم: من المحركات بس
+  const flagged = out.engines.flagged || out.sources.some(x => x.ok && x.verdict === 'خبيث');
+  const answered = out.sources.filter(s => s.ok).length;
+  if (flagged > 0) out.verdict = 'خبيث';
+  else if (out.engines.total > 0 && answered > 0) out.verdict = 'نظيف';
+  else out.verdict = 'مش معروف';
+
+  out.note = flagged > 0
+    ? 'الحكم من المحركات اللي كشفت الملف، مش من أي تحليل محلي.'
+    : (out.engines.total > 0 ? 'مفيش محرك كشف الملف لحد دلوقتي — ده مش دليل إنه آمن.' : 'مفيش مصدر عرف البصمة دي.');
+  out.quota.ms = Date.now() - t0;
+  try { await kvPut(env, cacheKey, JSON.stringify(out), { expirationTtl: SCAN_FILE_CACHE_HOURS * 3600 }, st); } catch (e) {}
+  return out;
+}
+
 // ---------- /v1/lookup/domain: بيانات الموقع نفسه ----------
 // كل مصدر هنا مجاني ومن غير مفتاح، وكل واحد بيظهر في sources لوحده؛ اللي ميردّش بياخد ok:false
 // ومش بيفشّل الرد كله. النتيجة بتتخزن ٦ ساعات في KV عشان مانضربش حدود الخدمات المجانية.
@@ -1934,6 +2069,12 @@ export default {
       const bad = r.error && r.error.code === 'bad_hash';
       const code = r.status || (r.ok ? 200 : (bad ? 400 : 502));
       return json(r, code, { ...cors, 'X-Aql-Kv': kvHeader(st) });
+    }
+    if (url.pathname === '/v1/scan/file' || url.pathname === '/scan/file') {
+      let r;
+      try { r = await scanFileMulti(env, body, st); }
+      catch (e) { r = { ok: false, hash: String(body.hash || ''), error: { message: 'فحص الملف وقع في البروكسي: ' + String((e && e.message) || e).slice(0, 120) } }; }
+      return json(r, r.ok ? 200 : 400, { ...cors, 'X-Aql-Kv': kvHeader(st) });
     }
     if (url.pathname === '/v1/scan/hash' || url.pathname === '/scan/hash') {
       const r = await scanHash(String(body.hash || ''));
