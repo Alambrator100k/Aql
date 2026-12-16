@@ -572,6 +572,160 @@ export async function scanUrl(rawUrl) {
   return out;
 }
 
+// ---- فحص الروابط بـVirusTotal (API v3) ----
+// المفتاح سر على الـWorker: VT_API_KEY. الخطة المجانية: ٤ طلبات/دقيقة و٥٠٠/يوم،
+// فبنخزّن نتيجة كل رابط ٦ ساعات وبنحط عدّاد دقيقة وعدّاد يومي قبل أي نداء.
+export const VT_API = 'https://www.virustotal.com/api/v3';
+export const VT_CACHE_SECONDS = 6 * 60 * 60;
+
+// VirusTotal بيعرّف الرابط بـbase64url من غير padding.
+export function vtUrlId(rawUrl) {
+  const bytes = new TextEncoder().encode(String(rawUrl || ''));
+  let bin = '';
+  for (const b of bytes) bin += String.fromCharCode(b);
+  return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+export function verdictFromVtStats(stats) {
+  const mal = num(stats && stats.malicious, 0);
+  const sus = num(stats && stats.suspicious, 0);
+  const clean = num(stats && stats.harmless, 0) + num(stats && stats.undetected, 0);
+  if (mal >= 3) return 'خبيث';
+  if (mal + sus >= 1) return 'مشبوه';
+  if (clean > 0) return 'نظيف';
+  return 'مش قادر أحكم';
+}
+
+// ملخص التقرير: عدد المحركات اللي قالت خبيث/مشبوه من الإجمالي، وأسماء اللي كشفته.
+export function summarizeVtReport(report, rawUrl, id) {
+  const attrs = (report && report.data && report.data.attributes) || {};
+  const stats = attrs.last_analysis_stats || {};
+  const results = attrs.last_analysis_results || {};
+  const detections = [];
+  for (const engine of Object.keys(results)) {
+    const r = results[engine] || {};
+    if (r.category === 'malicious' || r.category === 'suspicious') {
+      detections.push({ engine, category: r.category, result: r.result || null });
+    }
+  }
+  detections.sort((a, b) => (a.category === b.category ? 0 : a.category === 'malicious' ? -1 : 1));
+  const malicious = num(stats.malicious, 0);
+  const suspicious = num(stats.suspicious, 0);
+  const harmless = num(stats.harmless, 0);
+  const undetected = num(stats.undetected, 0);
+  const timeout = num(stats.timeout, 0);
+  const total = malicious + suspicious + harmless + undetected + timeout;
+  return {
+    url: String(rawUrl || ''),
+    verdict: verdictFromVtStats(stats),
+    engines: {
+      total,
+      malicious,
+      suspicious,
+      flagged: malicious + suspicious,
+      harmless,
+      undetected,
+      timeout
+    },
+    detections: detections.slice(0, 25),
+    last_analysis_date: attrs.last_analysis_date ? new Date(attrs.last_analysis_date * 1000).toISOString() : null,
+    times_submitted: typeof attrs.times_submitted === 'number' ? attrs.times_submitted : null,
+    final_url: attrs.last_final_url || null,
+    vt_link: 'https://www.virustotal.com/gui/url/' + id,
+    note: 'الأرقام دي من VirusTotal نفسه وقت آخر تحليل. عدم كشف المحركات مش ضمان إن الرابط نضيف.'
+  };
+}
+
+export async function scanVirusTotal(env, rawUrl, st) {
+  const checked_at = new Date().toISOString();
+  const url = String(rawUrl || '').trim();
+  const base = { ok: true, source: 'virustotal', url, checked_at };
+
+  if (!env.VT_API_KEY) {
+    return { ...base, ok: false, verdict: 'مش متاح', error: { code: 'not_configured', message: 'مفتاح VirusTotal مش متظبط على البروكسي.' } };
+  }
+  if (!url || url.length > 2048) {
+    return { ...base, ok: false, verdict: 'مش قادر أحكم', error: { code: 'bad_url', message: 'الرابط فاضي أو أطول من ٢٠٤٨ حرف.' } };
+  }
+  let parsed = null;
+  try { parsed = new URL(url); } catch (e) { parsed = null; }
+  if (!parsed || !/^https?:$/.test(parsed.protocol)) {
+    return { ...base, ok: false, verdict: 'مش قادر أحكم', error: { code: 'bad_url', message: 'لازم رابط http أو https صالح.' } };
+  }
+
+  const id = vtUrlId(url);
+  const cacheKey = 'vt:url:' + id;
+  const cached = await kvGet(env, cacheKey, st);
+  if (cached) {
+    try {
+      const c = JSON.parse(cached);
+      if (c && c.ok) return { ...c, cached: true, checked_at };
+    } catch (e) { /* كاش بايظ: نكمّل عادي */ }
+  }
+
+  const perMinute = num(env.VT_PER_MINUTE, 4);
+  const minute = Math.floor(Date.now() / 60000);
+  const m = await hotBump(env, `vt:m:${minute}`, perMinute, 180, st);
+  if (!m.ok) {
+    return { ...base, ok: false, status: 429, verdict: 'مش متاح', error: { code: 'rate_limited', message: `حد VirusTotal المجاني ${perMinute} طلبات في الدقيقة. جرّب بعد دقيقة.` } };
+  }
+  const dailyLimit = num(env.VT_DAILY, 400);
+  const d = await hotBump(env, `vt:d:${dayKey()}`, dailyLimit, 172800, st);
+  if (!d.ok) {
+    return { ...base, ok: false, status: 429, verdict: 'مش متاح', error: { code: 'quota', message: 'خلص سقف فحص VirusTotal النهاردة على البروكسي. جرّب بكرة.' } };
+  }
+  const quota = { per_minute: perMinute, daily_limit: dailyLimit, daily_used: d.used };
+
+  const look = await withTimeout(15000, async (signal) => {
+    const r = await fetch(`${VT_API}/urls/${id}`, { headers: { 'x-apikey': String(env.VT_API_KEY) }, signal });
+    const text = await r.text();
+    let j = null;
+    try { j = JSON.parse(text); } catch (e) { j = null; }
+    return { status: r.status, ok: r.ok, j };
+  }).catch(e => ({ status: 0, ok: false, j: null, netError: String((e && e.name) || e) }));
+
+  if (look.status === 404) {
+    const sub = await withTimeout(15000, async (signal) => {
+      const fd = new FormData();
+      fd.append('url', url);
+      const r = await fetch(`${VT_API}/urls`, { method: 'POST', headers: { 'x-apikey': String(env.VT_API_KEY) }, body: fd, signal });
+      const text = await r.text();
+      let j = null;
+      try { j = JSON.parse(text); } catch (e) { j = null; }
+      return { status: r.status, ok: r.ok, j };
+    }).catch(e => ({ status: 0, ok: false, j: null }));
+    if (!sub.ok) {
+      return { ...base, ok: false, status: 502, verdict: 'مش متاح', quota, error: { code: 'submit_failed', message: 'VirusTotal رفض طلب التحليل (http ' + sub.status + ').' } };
+    }
+    const analysisId = sub.j && sub.j.data && sub.j.data.id ? sub.j.data.id : null;
+    return {
+      ...base,
+      ok: true,
+      verdict: 'قيد التحليل',
+      analysis_id: analysisId,
+      vt_link: 'https://www.virustotal.com/gui/url/' + id,
+      quota,
+      note: 'الرابط ده مكنش متفحص قبل كده، فاتبعت لتحليل VirusTotal. النتيجة بتظهر بعد دقيقة تقريبًا، جرّب تاني.'
+    };
+  }
+  if (!look.ok) {
+    const upstream = look.j && look.j.error && look.j.error.message ? String(look.j.error.message).slice(0, 160) : (look.netError || ('http ' + look.status));
+    const auth = look.status === 401 || look.status === 403;
+    return {
+      ...base,
+      ok: false,
+      status: auth ? 502 : (look.status === 429 ? 429 : 502),
+      verdict: 'مش متاح',
+      quota,
+      error: { code: auth ? 'auth' : 'upstream', message: auth ? 'VirusTotal رفض المفتاح (401/403).' : upstream }
+    };
+  }
+
+  const out = { ...base, ...summarizeVtReport(look.j, url, id), cached: false, quota };
+  try { await kvPut(env, cacheKey, JSON.stringify(out), { expirationTtl: num(env.VT_CACHE_TTL, VT_CACHE_SECONDS) }, st); } catch (e) { /* الكاش مش حرج */ }
+  return out;
+}
+
 export async function scanHash(rawHash) {
   const hash = String(rawHash || '').trim().toLowerCase();
   const out = { hash, verdict: 'unknown', score: 0, reasons: [], sources: {} };
@@ -1112,6 +1266,13 @@ export default {
             ],
             maxBytes: IMAGE_SCAN_MAX_BYTES,
             daily: num(env.SIGHTENGINE_DAILY, 80)
+          },
+          virustotal: {
+            enabled: !!env.VT_API_KEY,
+            endpoint: '/v1/scan/virustotal',
+            per_minute: num(env.VT_PER_MINUTE, 4),
+            daily: num(env.VT_DAILY, 400),
+            cache_hours: 6
           }
         },
         pinning: { imageAlwaysPins: true, field: 'pin' },
@@ -1265,6 +1426,12 @@ export default {
     if (url.pathname === '/v1/scan/url' || url.pathname === '/scan/url') {
       const r = await scanUrl(String(body.url || ''));
       return json(r, 200, { ...cors, 'X-Aql-Kv': kvHeader(st) });
+    }
+    if (url.pathname === '/v1/scan/virustotal' || url.pathname === '/scan/virustotal') {
+      const r = await scanVirusTotal(env, String(body.url || ''), st);
+      const bad = r.error && r.error.code === 'bad_url';
+      const code = r.status || (r.ok ? 200 : (bad ? 400 : 502));
+      return json(r, code, { ...cors, 'X-Aql-Kv': kvHeader(st) });
     }
     if (url.pathname === '/v1/scan/hash' || url.pathname === '/scan/hash') {
       const r = await scanHash(String(body.hash || ''));
