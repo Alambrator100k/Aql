@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import worker, { pickProvider, allowedModels, PROVIDERS, scoreFromGradioSse, vtUrlId, verdictFromVtStats, summarizeVtReport } from '../worker/worker.js';
+import worker, { pickProvider, allowedModels, PROVIDERS, scoreFromGradioSse, vtUrlId, verdictFromVtStats, summarizeVtReport, summarizeVtFile, verdictFromVtFileStats } from '../worker/worker.js';
 
 /* ---------- بيئة مزيفة ---------- */
 function makeKV() {
@@ -558,4 +558,76 @@ test('/health بيعلن عن فحص VirusTotal', async () => {
   assert.equal(body.scan.virustotal.enabled, true);
   assert.equal(body.scan.virustotal.endpoint, '/v1/scan/virustotal');
   assert.equal(body.scan.virustotal.per_minute, 4);
+});
+
+/* ---------- فحص ملف ببصمته على VirusTotal ---------- */
+function vtFileRequest({ proof, body }) {
+  return new Request('https://p.example/v1/scan/virustotal/file', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Origin: ORIGIN, 'X-Aql-Proof': proof },
+    body: JSON.stringify(body || {})
+  });
+}
+const EICAR_SHA256 = '275a021bbfb6489e54d471899f7db9d16' + '63fc695ec2fe2a2c4538aabf651fd0f';
+
+test('summarizeVtFile: بيعدّ المحركات ويجيب بيانات الملف', () => {
+  const report = { data: { attributes: {
+    last_analysis_stats: { malicious: 60, suspicious: 0, harmless: 3, undetected: 1, timeout: 0 },
+    last_analysis_results: { A: { category: 'malicious', result: 'EICAR-Test-File' }, B: { category: 'harmless', result: 'clean' } },
+    last_analysis_date: 1797300000, times_submitted: 999, type_description: 'EICAR', size: 68, names: ['eicar.com']
+  } } };
+  const out = summarizeVtFile(report, EICAR_SHA256);
+  assert.equal(out.engines.total, 64);
+  assert.equal(out.engines.flagged, 60);
+  assert.equal(out.verdict, 'خبيث');
+  assert.equal(out.detections.length, 1);
+  assert.equal(out.vt_link, 'https://www.virustotal.com/gui/file/' + EICAR_SHA256);
+});
+
+test('بصمة غلط: 400 و«مش قادر أحكم»', async () => {
+  const env = makeEnv({ VT_API_KEY: 'k' });
+  const res = await worker.fetch(vtFileRequest({ proof: await proofHeader(env), body: { hash: 'xyz' } }), env);
+  assert.equal(res.status, 400);
+  const body = await res.json();
+  assert.equal(body.error.code, 'bad_hash');
+});
+
+test('بصمة مش موجودة في VT: «مش متفحص قبل كده» مع كود not_seen مش 500', async () => {
+  const env = makeEnv({ VT_API_KEY: 'k' });
+  globalThis.fetch = async () => new Response(JSON.stringify({ error: { code: 'NotFoundError' } }), { status: 404 });
+  const res = await worker.fetch(vtFileRequest({ proof: await proofHeader(env), body: { hash: EICAR_SHA256 } }), env);
+  assert.equal(res.status, 200);
+  const body = await res.json();
+  assert.equal(body.ok, true);
+  assert.equal(body.verdict, 'مش معروف');
+  assert.equal(body.engines.flagged, 0);
+});
+
+test('بصمة معروفة: أرقام حقيقية + كاش في الطلب التاني', async () => {
+  const env = makeEnv({ VT_API_KEY: 'k' });
+  let calls = 0;
+  globalThis.fetch = async (url, init = {}) => {
+    calls++;
+    assert.equal(String(url).endsWith('/files/' + EICAR_SHA256), true);
+    assert.equal(init.headers['x-apikey'], 'k');
+    return new Response(JSON.stringify({ data: { attributes: {
+      last_analysis_stats: { malicious: 60, suspicious: 0, harmless: 3, undetected: 1, timeout: 0 },
+      last_analysis_results: { A: { category: 'malicious', result: 'EICAR-Test-File' } },
+      last_analysis_date: 1797300000, type_description: 'EICAR'
+    } } }), { status: 200 });
+  };
+  const first = await (await worker.fetch(vtFileRequest({ proof: await proofHeader(env), body: { hash: EICAR_SHA256.toUpperCase() } }), env)).json();
+  assert.equal(first.ok, true);
+  assert.equal(first.verdict, 'خبيث');
+  assert.equal(first.engines.malicious, 60);
+  assert.equal(first.hash, EICAR_SHA256, 'البصمة بتتطبّع لحروف صغيرة');
+  const second = await (await worker.fetch(vtFileRequest({ proof: await proofHeader(env), body: { hash: EICAR_SHA256 } }), env)).json();
+  assert.equal(calls, 1, 'الطلب التاني من الكاش');
+});
+
+test('verdictFromVtFileStats: مش معروف لما مفيش بيانات', () => {
+  assert.equal(verdictFromVtFileStats({}), 'مش معروف');
+  assert.equal(verdictFromVtFileStats({ malicious: 0, suspicious: 0, harmless: 40 }), 'نظيف');
+  assert.equal(verdictFromVtFileStats({ malicious: 0, suspicious: 2, harmless: 40 }), 'مشبوه');
+  assert.equal(verdictFromVtFileStats({ malicious: 10, harmless: 30 }), 'خبيث');
 });
