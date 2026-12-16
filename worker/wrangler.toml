@@ -28,6 +28,9 @@ GLOBAL_DAILY = "800"
 PER_IP_MINUTE = "20"
 # سقف فحص الصور اليومي على البروكسي كله (خطة Sightengine المجانية: ٥٠٠ عملية/يوم)
 SIGHTENGINE_DAILY = "80"
+# سقف فحص VirusTotal (الخطة المجانية: ٤/دقيقة و٥٠٠/يوم — سايبين هامش)
+VT_PER_MINUTE = "4"
+VT_DAILY = "400"
 
 # المفاتيح بتتحط كـsecrets ومش بتتكتب هنا:
 #   wrangler secret put GROQ_API_KEY
