@@ -23,29 +23,21 @@ export const PROVIDERS = {
   groq: {
     base: 'https://api.groq.com/openai/v1',
     env: 'GROQ_API_KEY',
-    // اتأكدنا من الأسماء على مزود Groq نفسه يوم ١٢ ديسمبر ٢٠٢٦: gpt-oss-20b ردّ فعلًا،
-    // وllama-3.3-70b-versatile وllama-3.1-8b-instant بيرجعوا 404 model_not_found
-    // رغم إنهم مكتوبين في التوثيق — عشان كده كل اسم هنا لازم يتجرب على المزود مش على الورق.
+    // اتأكدنا من الأسماء على مزود Groq نفسه: gpt-oss-20b ردّ فعلًا، وllama-3.3-70b-versatile
+    // وllama-3.1-8b-instant بيرجعوا 404 رغم إنهم في التوثيق — كل اسم هنا لازم يتجرب على المزود.
+    // الترتيب: الأسرع الأول (قياس ١٦ ديسمبر ٢٠٢٦ بطلب صغير).
     models: ['openai/gpt-oss-20b', 'openai/gpt-oss-120b']
-  },
-  gemini: {
-    base: 'https://generativelanguage.googleapis.com/v1beta/openai',
-    env: 'GEMINI_API_KEY',
-    // gemini-2.5-flash اتشال: المزود رد 404 «no longer available to new users».
-    models: ['gemini-3.8-flash', 'gemini-3.5-flash-lite']
   },
   openrouter: {
     base: 'https://openrouter.ai/api/v1',
     env: 'OPENROUTER_API_KEY',
-    // السلَغات المجانية الحالية على OpenRouter (اتأكدنا منها من /api/v1/models يوم ١٢ ديسمبر ٢٠٢٦).
-    // أي سلَغ هنا لازم يتجرب بطلب حقيقي: القايمة بتتغير كل شوية.
+    // meta/muse-ember-1.1:free اتشال لأنه بقى بيرد 404 «unavailable for free».
     models: [
-      'meta/muse-ember-1.1:free',
       'nvidia/nemotron-3.5-super-vl:free',
-      'nvidia/nemotron-3-ultra-550b-a55b:free',
       'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free',
+      'recursive/flint-v1.1:free',
       'liquid/lfm-3-1.7b:free',
-      'recursive/flint-v1.1:free'
+      'nvidia/nemotron-3-ultra-550b-a55b:free'
     ]
   },
   cohere: {
@@ -59,15 +51,22 @@ export const PROVIDERS = {
     base: 'workers-ai',
     env: 'CF_AI_BINDING',
     models: [
-      '@cf/openai/gpt-oss-120b',
-      '@cf/openai/gpt-oss-20b',
-      '@cf/meta/llama-3.3-70b-instruct-fp8-fast',
-      '@cf/meta/llama-4-scout-17b-16e-instruct',
       '@cf/qwen/qwen2.5-coder-32b-instruct',
-      '@cf/qwen/qwen3.8-27b',
+      '@cf/meta/llama-3.3-70b-instruct-fp8-fast',
+      '@cf/mistralai/mistral-small-3.1-24b-instruct',
       '@cf/ibm-granite/granite-4.0-h-micro',
-      '@cf/mistralai/mistral-small-3.1-24b-instruct'
+      '@cf/openai/gpt-oss-20b',
+      '@cf/openai/gpt-oss-120b',
+      '@cf/meta/llama-4-scout-17b-16e-instruct',
+      '@cf/qwen/qwen3.8-27b'
     ]
+  },
+  // Gemini آخر خيار: بطيء (قياس ١٩.٩ ثانية على طلب صغير)، فمش في أي سلسلة بدائل.
+  gemini: {
+    base: 'https://generativelanguage.googleapis.com/v1beta/openai',
+    env: 'GEMINI_API_KEY',
+    // gemini-2.5-flash اتشال: المزود رد 404 «no longer available to new users».
+    models: ['gemini-3.5-flash-lite', 'gemini-3.8-flash']
   }
 };
 
@@ -103,8 +102,9 @@ const ASPECTS = {
 // بدائل لما مزود يقع بالكامل (مفتاح باظ أو حصة خلصت): بنجرب موديل مجاني على مزود تاني
 // بدل ما الرسالة تقف. الرد بيرجع بهيدر X-Aql-Model-Used عشان يبان مين اللي رد فعلًا،
 // وأي حد يقدر يقفلها بـ {"fallback": false} في جسم الطلب.
+// البدائل كلها من أسرع مزودين ردّوا فعلًا. Gemini مش هنا بقصد: بطيء جدًا (٢٠ ثانية).
 const FALLBACKS = {
-  groq: ['gemini/gemini-3.5-flash-lite', 'cf/@cf/meta/llama-3.3-70b-instruct-fp8-fast'],
+  groq: ['cf/@cf/meta/llama-3.3-70b-instruct-fp8-fast', 'openrouter/nvidia/nemotron-3.5-super-vl:free'],
   gemini: ['groq/openai/gpt-oss-20b', 'cf/@cf/meta/llama-3.3-70b-instruct-fp8-fast'],
   cohere: ['groq/openai/gpt-oss-20b', 'cf/@cf/meta/llama-3.3-70b-instruct-fp8-fast'],
   openrouter: ['groq/openai/gpt-oss-20b', 'cf/@cf/meta/llama-3.3-70b-instruct-fp8-fast'],
@@ -726,6 +726,130 @@ export async function scanVirusTotal(env, rawUrl, st) {
   return out;
 }
 
+// ---- فحص ملف ببصمته (SHA-256/MD5/SHA1) على VirusTotal من غير رفع الملف ----
+// GET /files/{hash}. نفس الكاش والحدود بتاعة فحص الروابط (٤/دقيقة وVT_DAILY/يوم).
+export function verdictFromVtFileStats(stats) {
+  const mal = num(stats && stats.malicious, 0);
+  const sus = num(stats && stats.suspicious, 0);
+  const clean = num(stats && stats.harmless, 0) + num(stats && stats.undetected, 0);
+  if (mal >= 3) return 'خبيث';
+  if (mal + sus >= 1) return 'مشبوه';
+  if (clean > 0) return 'نظيف';
+  return 'مش معروف';
+}
+
+// نفس شكل رد فحص الروابط بالظبط (المفاتيح اللي الموقع بيقراها).
+export function summarizeVtFile(report, hash) {
+  const attrs = (report && report.data && report.data.attributes) || {};
+  const stats = attrs.last_analysis_stats || {};
+  const results = attrs.last_analysis_results || {};
+  const detections = [];
+  for (const engine of Object.keys(results)) {
+    const r = results[engine] || {};
+    if (r.category === 'malicious' || r.category === 'suspicious') {
+      detections.push({ engine, category: r.category, result: r.result || null });
+    }
+  }
+  detections.sort((a, b) => (a.category === b.category ? 0 : a.category === 'malicious' ? -1 : 1));
+  const malicious = num(stats.malicious, 0);
+  const suspicious = num(stats.suspicious, 0);
+  const harmless = num(stats.harmless, 0);
+  const undetected = num(stats.undetected, 0);
+  const timeout = num(stats.timeout, 0);
+  return {
+    ok: true,
+    source: 'virustotal',
+    hash,
+    verdict: verdictFromVtFileStats(stats),
+    engines: {
+      total: malicious + suspicious + harmless + undetected + timeout,
+      malicious,
+      suspicious,
+      flagged: malicious + suspicious,
+      harmless,
+      undetected
+    },
+    detections: detections.slice(0, 25),
+    last_analysis_date: attrs.last_analysis_date ? new Date(attrs.last_analysis_date * 1000).toISOString() : null,
+    names: Array.isArray(attrs.names) ? attrs.names.slice(0, 5) : [],
+    vt_link: 'https://www.virustotal.com/gui/file/' + hash,
+    note: 'الأرقام دي من VirusTotal نفسه لآخر تحليل للبصمة. عدم كشف المحركات مش ضمان إن الملف نضيف.'
+  };
+}
+
+export async function scanVirusTotalHash(env, rawHash, st) {
+  const checked_at = new Date().toISOString();
+  const hash = String(rawHash || '').trim().toLowerCase();
+  const base = { ok: true, source: 'virustotal', hash };
+
+  if (!env.VT_API_KEY) {
+    return { ...base, ok: false, verdict: 'مش متاح', error: { code: 'not_configured', message: 'مفتاح VirusTotal مش متظبط على البروكسي.' } };
+  }
+  if (!/^[a-f0-9]{32}$|^[a-f0-9]{40}$|^[a-f0-9]{64}$/.test(hash)) {
+    return { ...base, ok: false, verdict: 'مش قادر أحكم', error: { code: 'bad_hash', message: 'لازم بصمة MD5 (32) أو SHA-1 (40) أو SHA-256 (64) بالهيكس.' } };
+  }
+
+  const cacheKey = 'vt:file:v2:' + hash;
+  const cached = await kvGet(env, cacheKey, st);
+  if (cached) {
+    try {
+      const c = JSON.parse(cached);
+      if (c && c.ok) return { ...c, cached: true, checked_at };
+    } catch (e) { /* كاش بايظ */ }
+  }
+
+  const perMinute = num(env.VT_PER_MINUTE, 4);
+  const minute = Math.floor(Date.now() / 60000);
+  const m = await hotBump(env, `vt:m:${minute}`, perMinute, 180, st);
+  if (!m.ok) {
+    return { ...base, ok: false, status: 429, verdict: 'مش متاح', error: { code: 'rate_limited', message: `حد VirusTotal المجاني ${perMinute} طلبات في الدقيقة. جرّب بعد دقيقة.` } };
+  }
+  const dailyLimit = num(env.VT_DAILY, 400);
+  const d = await hotBump(env, `vt:d:${dayKey()}`, dailyLimit, 172800, st);
+  if (!d.ok) {
+    return { ...base, ok: false, status: 429, verdict: 'مش متاح', error: { code: 'quota', message: 'خلص سقف فحص VirusTotal النهاردة على البروكسي. جرّب بكرة.' } };
+  }
+  const quota = { per_minute: perMinute, daily_limit: dailyLimit, daily_used: d.used };
+
+  const look = await withTimeout(15000, async (signal) => {
+    const r = await fetch(`${VT_API}/files/${hash}`, { headers: { 'x-apikey': String(env.VT_API_KEY) }, signal });
+    const text = await r.text();
+    let j = null;
+    try { j = JSON.parse(text); } catch (e) { j = null; }
+    return { status: r.status, ok: r.ok, j };
+  }).catch(e => ({ status: 0, ok: false, j: null, netError: String((e && e.name) || e) }));
+
+  if (look.status === 404) {
+    return {
+      ...base,
+      verdict: 'مش معروف',
+      engines: { total: 0, malicious: 0, suspicious: 0, flagged: 0, harmless: 0, undetected: 0 },
+      detections: [],
+      last_analysis_date: null,
+      names: [],
+      vt_link: 'https://www.virustotal.com/gui/file/' + hash,
+      quota,
+      note: 'البصمة دي مش موجودة في VirusTotal، يعني محدش رفع الملف قبل كده. ده مش دليل إنه نضيف ولا خبيث — البروكسي مش بيرفع الملفات.'
+    };
+  }
+  if (!look.ok) {
+    const upstream = look.j && look.j.error && look.j.error.message ? String(look.j.error.message).slice(0, 160) : (look.netError || ('http ' + look.status));
+    const auth = look.status === 401 || look.status === 403;
+    return {
+      ...base,
+      ok: false,
+      status: auth ? 502 : (look.status === 429 ? 429 : 502),
+      verdict: 'مش متاح',
+      quota,
+      error: { code: auth ? 'auth' : 'upstream', message: auth ? 'VirusTotal رفض المفتاح (401/403).' : upstream }
+    };
+  }
+
+  const out = { ...base, ...summarizeVtFile(look.j, hash), quota };
+  try { await kvPut(env, cacheKey, JSON.stringify(out), { expirationTtl: num(env.VT_CACHE_TTL, VT_CACHE_SECONDS) }, st); } catch (e) { /* الكاش مش حرج */ }
+  return out;
+}
+
 export async function scanHash(rawHash) {
   const hash = String(rawHash || '').trim().toLowerCase();
   const out = { hash, verdict: 'unknown', score: 0, reasons: [], sources: {} };
@@ -1105,6 +1229,9 @@ function cfParams(payload) {
   for (const k of ['max_tokens', 'temperature', 'top_p', 'top_k', 'seed', 'response_format']) {
     if (payload[k] != null) out[k] = payload[k];
   }
+  // لو الطالب مبعتش max_tokens: موديلات التفكير بتصرف التوكنز في reasoning وترجع محتوى فاضي
+  // لما السقف يبقى صغير، فبنحط سقف افتراضي معقول.
+  if (out.max_tokens == null) out.max_tokens = 1024;
   return out;
 }
 
@@ -1270,6 +1397,7 @@ export default {
           virustotal: {
             enabled: !!env.VT_API_KEY,
             endpoint: '/v1/scan/virustotal',
+            file_endpoint: '/v1/scan/virustotal/file',
             per_minute: num(env.VT_PER_MINUTE, 4),
             daily: num(env.VT_DAILY, 400),
             cache_hours: 6
@@ -1430,6 +1558,12 @@ export default {
     if (url.pathname === '/v1/scan/virustotal' || url.pathname === '/scan/virustotal') {
       const r = await scanVirusTotal(env, String(body.url || ''), st);
       const bad = r.error && r.error.code === 'bad_url';
+      const code = r.status || (r.ok ? 200 : (bad ? 400 : 502));
+      return json(r, code, { ...cors, 'X-Aql-Kv': kvHeader(st) });
+    }
+    if (url.pathname === '/v1/scan/virustotal/file' || url.pathname === '/scan/virustotal/file') {
+      const r = await scanVirusTotalHash(env, String(body.hash || body.sha256 || ''), st);
+      const bad = r.error && r.error.code === 'bad_hash';
       const code = r.status || (r.ok ? 200 : (bad ? 400 : 502));
       return json(r, code, { ...cors, 'X-Aql-Kv': kvHeader(st) });
     }
