@@ -61,6 +61,21 @@ export const PROVIDERS = {
       '@cf/qwen/qwen3.8-27b'
     ]
   },
+  // NVIDIA NIM: نفس صيغة OpenAI (integrate.api.nvidia.com). الخطة المجانية بتدي كريدتس،
+  // والمفتاح بيتولد من build.nvidia.com. كل اسم هنا لازم يرد رد حقيقي قبل ما يفضل في الكتالوج.
+  nvidia: {
+    base: 'https://integrate.api.nvidia.com/v1',
+    env: 'NVIDIA_API_KEY',
+    models: [
+      'nvidia/nemotron-3.5-bolt-e4b',
+      'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning',
+      'nvidia/nemotron-3.5-super-vl-120b-a12b',
+      'nvidia/nemotron-3-ultra-550b-a55b',
+      'qwen/qwen4-35b-a3b',
+      'z-ai/glm-5.3-flash',
+      'minimaxai/minimax-m3.1-flash'
+    ]
+  },
   // Gemini آخر خيار: بطيء (قياس ١٩.٩ ثانية على طلب صغير)، فمش في أي سلسلة بدائل.
   gemini: {
     base: 'https://generativelanguage.googleapis.com/v1beta/openai',
@@ -76,7 +91,7 @@ export const VISION_MODELS = [
   'gemini/gemini-3.8-flash',
   'gemini/gemini-3.5-flash-lite',
   'cf/@cf/mistralai/mistral-small-3.1-24b-instruct',
-  'openrouter/meta/muse-ember-1.1:free',
+  'nvidia/nvidia/nemotron-3.5-super-vl-120b-a12b',
   'openrouter/nvidia/nemotron-3.5-super-vl:free',
   'openrouter/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free'
 ];
@@ -359,11 +374,13 @@ const SUSPICIOUS_TLDS = ['.zip','.mov','.top','.xyz','.tk','.ml','.ga','.cf','.g
 const SHORTENERS = ['bit.ly','tinyurl.com','t.co','goo.gl','ow.ly','is.gd','buff.ly','cutt.ly','rb.gy','shorturl.at','tiny.cc','bit.do','s.id'];
 const FEED_CACHE = new Map();  // url -> {at, lines:Set} في ذاكرة الـisolate بس
 
-async function fetchText(url, ms = 6000) {
+async function fetchText(url, ms = 6000, extraHeaders = null) {
   const ctl = new AbortController();
   const t = setTimeout(() => ctl.abort(), ms);
   try {
-    const res = await fetch(url, { signal: ctl.signal, headers: { 'User-Agent': 'aql-proxy/1.0 (+scan)' } });
+    const headers = { 'User-Agent': 'aql-proxy/1.0 (+scan)' };
+    if (extraHeaders) for (const [k, v] of Object.entries(extraHeaders)) if (v) headers[k] = v;
+    const res = await fetch(url, { signal: ctl.signal, headers });
     if (!res.ok) return { ok: false, status: res.status, text: '' };
     const text = await res.text();
     return { ok: true, status: res.status, text };
@@ -416,9 +433,322 @@ async function rdapAgeDays(domain) {
 }
 
 
+// ---------- /v1/lookup/domain: بيانات الموقع نفسه ----------
+// كل مصدر هنا مجاني ومن غير مفتاح، وكل واحد بيظهر في sources لوحده؛ اللي ميردّش بياخد ok:false
+// ومش بيفشّل الرد كله. النتيجة بتتخزن ٦ ساعات في KV عشان مانضربش حدود الخدمات المجانية.
+const LOOKUP_CACHE_HOURS = 6;
+const IPAPI_PER_MINUTE = 45;
+
+const HOSTING_HINTS = [
+  [/cloudflare/i, 'Cloudflare'],
+  [/github/i, 'GitHub Pages'],
+  [/amazon|aws|ec2/i, 'AWS'],
+  [/google|gcp/i, 'Google Cloud'],
+  [/microsoft|azure/i, 'Azure'],
+  [/digitalocean/i, 'DigitalOcean'],
+  [/linode|akamai/i, 'Akamai / Linode'],
+  [/hetzner/i, 'Hetzner'],
+  [/ovh/i, 'OVH'],
+  [/contabo/i, 'Contabo'],
+  [/oracle/i, 'Oracle Cloud'],
+  [/vultr|choopa/i, 'Vultr'],
+  [/hostinger/i, 'Hostinger'],
+  [/godaddy/i, 'GoDaddy'],
+  [/namecheap/i, 'Namecheap'],
+  [/vercel/i, 'Vercel'],
+  [/netlify/i, 'Netlify'],
+  [/fastly/i, 'Fastly'],
+  [/alibaba|aliyun/i, 'Alibaba Cloud'],
+  [/tencent/i, 'Tencent Cloud'],
+  [/starlink|spacex/i, 'Starlink'],
+  [/etisalat|orange|vodafone|telecom|te-data|link\.net|we\.eg/i, 'مزود إنترنت محلي'],
+  [/israel|bezeq|hotnet/i, 'مزود إنترنت محلي']
+];
+
+// اسم استضافة مفهوم بدل ASN خام
+export function hostingLabel({ org, isp, asname, country }) {
+  const hay = [org, isp, asname].filter(Boolean).join(' ');
+  for (const [rx, label] of HOSTING_HINTS) if (rx.test(hay)) return label;
+  if (org) return org;
+  if (isp) return isp;
+  if (asname) return asname;
+  return country ? 'مش معروف (غالبًا استضافة في ' + country + ')' : 'مش معروف';
+}
+
+async function dohLookup(name, type) {
+  const r = await fetchText('https://cloudflare-dns.com/dns-query?name=' + encodeURIComponent(name) + '&type=' + type + '&ct=application/dns-json', 7000, { 'Accept': 'application/dns-json' });
+  if (!r.ok) return { ok: false, error: r.error || ('http ' + r.status), values: [] };
+  let j = null;
+  try { j = JSON.parse(r.text); } catch (e) { return { ok: false, error: 'bad json', values: [] }; }
+  const ans = Array.isArray(j.Answer) ? j.Answer : [];
+  const values = ans.filter(a => a && a.data).map(a => String(a.data));
+  return { ok: true, values };
+}
+
+// أرقام عربية + نص عمر مفهوم
+export function arDigits(n) {
+  return String(n).replace(/[0-9]/g, d => '٠١٢٣٤٥٦٧٨٩'[Number(d)]);
+}
+
+export function ageText(days) {
+  if (!Number.isFinite(days) || days < 0) return null;
+  if (days < 1) return 'أقل من يوم';
+  const years = Math.floor(days / 365);
+  const months = Math.floor((days % 365) / 30);
+  const rest = days % 30;
+  const parts = [];
+  if (years === 1) parts.push('سنة');
+  else if (years === 2) parts.push('سنتين');
+  else if (years > 2) parts.push(arDigits(years) + ' سنين');
+  if (months === 1) parts.push('شهر');
+  else if (months === 2) parts.push('شهرين');
+  else if (months > 2) parts.push(arDigits(months) + ' شهور');
+  if (!years && rest > 0) parts.push(arDigits(rest) + ' يوم');
+  if (!parts.length) parts.push(arDigits(days) + ' يوم');
+  return parts.join(' و');
+}
+
+export function daysBetween(fromIso, toMs = Date.now()) {
+  const t = Date.parse(String(fromIso || ''));
+  if (!Number.isFinite(t)) return null;
+  return Math.max(0, Math.floor((toMs - t) / 86400000));
+}
+
+// RDAP للـIP: بيعطينا أول تاريخ تسجيل بلوك الـIP (تقدير لعمر الاستضافة)
+async function rdapIpLookup(ip) {
+  const r = await fetchText('https://rdap.org/ip/' + encodeURIComponent(ip), 9000, { 'Accept': 'application/rdap+json' });
+  if (!r.ok) return { ok: false, error: r.error || ('http ' + r.status) };
+  let j = null;
+  try { j = JSON.parse(r.text); } catch (e) { return { ok: false, error: 'bad json' }; }
+  let created = null;
+  for (const e of (Array.isArray(j.events) ? j.events : [])) {
+    const a = String(e.eventAction || '').toLowerCase();
+    if (a === 'registration' && e.eventDate) created = e.eventDate;
+  }
+  return { ok: true, created, handle: j.handle || null, name: j.name || null };
+}
+
+async function rdapDomainLookup(domain) {
+  const r = await fetchText('https://rdap.org/domain/' + encodeURIComponent(domain), 9000, { 'Accept': 'application/rdap+json' });
+  if (!r.ok) return { ok: false, error: r.error || ('http ' + r.status) };
+  let j = null;
+  try { j = JSON.parse(r.text); } catch (e) { return { ok: false, error: 'bad json' }; }
+  const ev = {};
+  for (const e of (Array.isArray(j.events) ? j.events : [])) {
+    const a = String(e.eventAction || '').toLowerCase();
+    if (a === 'registration') ev.created = e.eventDate || null;
+    else if (a === 'expiration') ev.expires = e.eventDate || null;
+    else if (a === 'last changed' || a === 'last update of rdap database') ev.updated = ev.updated || e.eventDate || null;
+  }
+  let registrar = null;
+  const ents = Array.isArray(j.entities) ? j.entities : [];
+  for (const en of ents) {
+    const roles = Array.isArray(en.roles) ? en.roles : [];
+    if (roles.includes('registrar')) {
+      const v = (en.vcardArray && en.vcardArray[1]) || [];
+      for (const item of v) if (Array.isArray(item) && item[0] === 'fn' && item[3]) registrar = String(item[3]);
+      if (!registrar && en.handle) registrar = String(en.handle);
+      break;
+    }
+  }
+  return { ok: true, registrar, created: ev.created || null, expires: ev.expires || null, updated: ev.updated || null };
+}
+
+async function ipApiLookup(ip) {
+  const fields = 'status,message,country,countryCode,regionName,city,isp,org,as,asname,hosting,query';
+  const r = await fetchText('http://ip-api.com/json/' + encodeURIComponent(ip) + '?fields=' + fields, 8000);
+  if (!r.ok) return { ok: false, error: r.error || ('http ' + r.status) };
+  let j = null;
+  try { j = JSON.parse(r.text); } catch (e) { return { ok: false, error: 'bad json' }; }
+  if (j.status !== 'success') return { ok: false, error: String(j.message || 'fail') };
+  return { ok: true, raw: j };
+}
+
+// شهادة TLS: مفيش وصول لشهادة الاتصال نفسها من الـWorker، فبنقرا أحدث شهادة صادرة للدومين
+// من CertSpotter (سريع) ولو مردّش بنجرب crt.sh.
+async function certLookup(domain) {
+  const cs = await fetchText('https://api.certspotter.com/v1/issuances?domain=' + encodeURIComponent(domain) + '&include_subdomains=false&expand=issuer&expand=dns_names', 8000, { 'Accept': 'application/json' });
+  if (cs.ok) {
+    let arr = null;
+    try { arr = JSON.parse(cs.text); } catch (e) { arr = null; }
+    if (Array.isArray(arr) && arr.length) {
+      const best = arr.reduce((a, b) => (String(b.not_after || '') > String(a.not_after || '') ? b : a), arr[0]);
+      const iss = best.issuer || {};
+      return { ok: true, issuer: iss.name || iss.friendly_name || null, subject: (best.dns_names || [])[0] || null, valid_from: best.not_before || null, valid_to: best.not_after || null };
+    }
+  }
+  return certLookupCrtSh(domain);
+}
+
+// شهادة TLS: crt.sh بيدّي أحدث شهادة صادرة للدومين (مفيش وصول لشهادة الاتصال نفسها من الـWorker)
+async function certLookupCrtSh(domain) {
+  const r = await fetchText('https://crt.sh/?q=' + encodeURIComponent(domain) + '&output=json&exclude=expired&deduplicate=Y', 9000);
+  if (!r.ok) return { ok: false, error: r.error || ('http ' + r.status) };
+  let arr = null;
+  try { arr = JSON.parse(r.text); } catch (e) { return { ok: false, error: 'bad json' }; }
+  if (!Array.isArray(arr) || !arr.length) return { ok: false, error: 'مفيش شهادات مسجلة' };
+  const best = arr.reduce((a, b) => (String(b.not_after || '') > String(a.not_after || '') ? b : a), arr[0]);
+  return { ok: true, issuer: best.issuer_name || null, subject: best.common_name || null, valid_from: best.not_before || null, valid_to: best.not_after || null };
+}
+
+// فحص HTTP من البروكسي نفسه: كود الرد، السيرفر، سلسلة التحويلات
+async function httpProbe(startUrl) {
+  const redirects = [];
+  let url = startUrl;
+  let res = null;
+  for (let i = 0; i < 6; i++) {
+    let r;
+    try {
+      r = await fetch(url, { method: 'GET', redirect: 'manual', headers: { 'User-Agent': 'Mozilla/5.0 (compatible; aql-lookup/1.0)' } });
+    } catch (e) {
+      return { ok: false, error: String((e && e.message) || e).slice(0, 120), redirects, final_url: url };
+    }
+    res = r;
+    const loc = r.headers.get('location');
+    if (r.status >= 300 && r.status < 400 && loc && i < 5) {
+      redirects.push({ from: url, to: loc, status: r.status });
+      try { url = new URL(loc, url).toString(); } catch (e) { break; }
+      continue;
+    }
+    break;
+  }
+  return {
+    ok: true,
+    status: res ? res.status : 0,
+    server: (res && res.headers.get('server')) || null,
+    final_url: url,
+    redirects,
+    tls_version: null
+  };
+}
+
+export async function lookupDomain(env, rawUrl, st, fresh = false) {
+  const out = {
+    ok: true, domain: null, ip: null, ipv6: null, asn: null, org: null, isp: null, hosting: null,
+    country: null, country_code: null, city: null,
+    dns: { a: [], aaaa: [], mx: [], ns: [], txt_count: 0 },
+    whois: { registrar: null, created: null, expires: null, updated: null },
+    http: { status: null, server: null, final_url: null, redirects: [], tls_version: null },
+    cert: { issuer: null, subject: null, valid_from: null, valid_to: null },
+    age: { domain_days: null, domain_text: null, hosting_days: null, hosting_text: null, cert_days_left: null, cert_text: null },
+    sources: [],
+    quota: { cached: false, cache_hours: LOOKUP_CACHE_HOURS, ip_api_per_minute: IPAPI_PER_MINUTE }
+  };
+  let u = null;
+  try { u = new URL(String(rawUrl || '')); } catch (e) { u = null; }
+  if (!u || !/^https?:$/.test(u.protocol)) {
+    return { ok: false, error: { message: 'الرابط مش صالح — لازم يبدأ بـhttp أو https' } };
+  }
+  const host = u.hostname.toLowerCase();
+  const labels = host.split('.');
+  const domain = /^\d{1,3}(\.\d{1,3}){3}$/.test(host) ? host : labels.slice(-2).join('.');
+  out.domain = domain;
+
+  const cacheKey = 'lookup:' + domain;
+  try {
+    const hit = fresh ? null : await kvGet(env, cacheKey, st);
+    if (hit) {
+      const parsed = JSON.parse(hit);
+      parsed.quota = { ...(parsed.quota || {}), cached: true, cache_hours: LOOKUP_CACHE_HOURS };
+      return parsed;
+    }
+  } catch (e) {}
+
+  const t0 = Date.now();
+  const timed = async (name, fn) => {
+    const s0 = Date.now();
+    try {
+      const r = await fn();
+      out.sources.push({ name, ok: !!r.ok, ms: Date.now() - s0, note: r.ok ? (r.note || 'رد') : String(r.error || 'مردّش').slice(0, 90) });
+      return r;
+    } catch (e) {
+      out.sources.push({ name, ok: false, ms: Date.now() - s0, note: String((e && e.message) || e).slice(0, 90) });
+      return { ok: false };
+    }
+  };
+
+  const [aRes, aaaaRes, mxRes, nsRes, txtRes, rdapRes, httpRes] = await Promise.all([
+    timed('cloudflare-doh-A', () => dohLookup(domain, 'A')),
+    timed('cloudflare-doh-AAAA', () => dohLookup(domain, 'AAAA')),
+    timed('cloudflare-doh-MX', () => dohLookup(domain, 'MX')),
+    timed('cloudflare-doh-NS', () => dohLookup(domain, 'NS')),
+    timed('cloudflare-doh-TXT', () => dohLookup(domain, 'TXT')),
+    timed('rdap.org', () => rdapDomainLookup(domain)),
+    timed('http', () => httpProbe(u.toString()))
+  ]);
+
+  out.dns.a = (aRes.values || []).filter(x => /^\d{1,3}(\.\d{1,3}){3}$/.test(x));
+  out.dns.aaaa = (aaaaRes.values || []).filter(x => x.includes(':'));
+  out.dns.mx = (mxRes.values || []).map(x => String(x).replace(/\.$/, ''));
+  out.dns.ns = (nsRes.values || []).map(x => String(x).replace(/\.$/, ''));
+  out.dns.txt_count = (txtRes.values || []).length;
+  out.ip = out.dns.a[0] || null;
+  out.ipv6 = out.dns.aaaa[0] || null;
+
+  if (rdapRes.ok) {
+    out.whois = { registrar: rdapRes.registrar || null, created: rdapRes.created || null, expires: rdapRes.expires || null, updated: rdapRes.updated || null };
+  }
+  if (httpRes.ok) {
+    out.http = { status: httpRes.status || null, server: httpRes.server || null, final_url: httpRes.final_url || null, redirects: httpRes.redirects || [], tls_version: httpRes.tls_version || null };
+  }
+
+  // بيانات الـIP: من ip-api بحد ٤٥ طلب/دقيقة (نفس الحد اللي الخطة المجانية بتسمح بيه)
+  if (out.ip) {
+    const minute = new Date().toISOString().slice(0, 16);
+    const q = await hotBump(env, 'q:ipapi:' + minute, IPAPI_PER_MINUTE, 300, st);
+    out.quota.ip_api_used = (q && q.count) || null;
+    if (!q || q.ok !== false) {
+      const ipRes = await timed('ip-api.com', () => ipApiLookup(out.ip));
+      if (ipRes.ok && ipRes.raw) {
+        const j = ipRes.raw;
+        out.org = j.org || null;
+        out.isp = j.isp || null;
+        out.asn = j.as || null;
+        out.country = j.country || null;
+        out.country_code = j.countryCode || null;
+        out.city = j.city || null;
+        out.hosting = hostingLabel({ org: j.org, isp: j.isp, asname: j.asname, country: j.country });
+      }
+    } else {
+      out.sources.push({ name: 'ip-api.com', ok: false, ms: 0, note: 'وصلنا حد ٤٥ طلب في الدقيقة — جرّب بعد شوية' });
+    }
+  }
+
+  if (out.whois && out.whois.created) {
+    out.age.domain_days = daysBetween(out.whois.created);
+    out.age.domain_text = ageText(out.age.domain_days);
+  }
+
+  // عمر الاستضافة (RDAP للـIP) والشهادة بالتوازي: الاتنين خارجيين وبطيئين
+  const [ipRdap, certRes] = await Promise.all([
+    out.ip ? timed('rdap.org-ip', () => rdapIpLookup(out.ip)) : Promise.resolve({ ok: false }),
+    timed('certspotter/crt.sh', () => certLookup(domain))
+  ]);
+  if (ipRdap && ipRdap.ok && ipRdap.created) {
+    out.age.hosting_days = daysBetween(ipRdap.created);
+    out.age.hosting_text = ageText(out.age.hosting_days) || null;
+    out.age.hosting_since = ipRdap.created;
+  }
+  if (out.age.hosting_days === null) out.age.hosting_text = 'مش متاح';
+  if (certRes.ok) {
+    out.cert = { issuer: certRes.issuer || null, subject: certRes.subject || null, valid_from: certRes.valid_from || null, valid_to: certRes.valid_to || null };
+    const endMs = Date.parse(String(certRes.valid_to || ''));
+    if (Number.isFinite(endMs)) {
+      out.age.cert_days_left = Math.max(0, Math.floor((endMs - Date.now()) / 86400000));
+      out.age.cert_text = 'فاضل ' + ageText(out.age.cert_days_left);
+      if (out.age.cert_days_left === 0) out.age.cert_text = 'خلصان أو بيخلص النهاردة';
+    }
+  }
+  if (!out.hosting) out.hosting = hostingLabel({ org: out.org, isp: out.isp, country: out.country });
+
+  out.quota.ms = Date.now() - t0;
+  try { await kvPut(env, cacheKey, JSON.stringify(out), { expirationTtl: LOOKUP_CACHE_HOURS * 3600 }, st); } catch (e) {}
+  return out;
+}
+
 // بحث urlscan.io العام: بيرجع سكانات موجودة عن الدومين من غير أي مفتاح
-async function urlscanLookup(domain) {
-  const r = await fetchText('https://urlscan.io/api/v1/search/?q=' + encodeURIComponent('domain:' + domain) + '&size=100', 8000);
+async function urlscanLookup(domain, apiKey) {
+  const r = await fetchText('https://urlscan.io/api/v1/search/?q=' + encodeURIComponent('domain:' + domain) + '&size=100', 8000, apiKey ? { 'api-key': apiKey } : null);
   if (!r.ok) return { ok: false, error: r.error || ('http ' + r.status) };
   let j;
   try { j = JSON.parse(r.text); } catch (e) { return { ok: false, error: 'bad json' }; }
@@ -471,7 +801,7 @@ function isOfficialHost(host) {
   return false;
 }
 
-export async function scanUrl(rawUrl) {
+export async function scanUrl(rawUrl, env = null) {
   const out = { url: rawUrl, verdict: 'unknown', score: 0, reasons: [], sources: {} };
   let u;
   try { u = new URL(rawUrl); } catch (e) {
@@ -548,7 +878,7 @@ export async function scanUrl(rawUrl) {
 
   // 10) urlscan.io بحث عام (من غير مفتاح)
   if (labels.length >= 2) {
-    const us = await urlscanLookup(domain);
+    const us = await urlscanLookup(domain, String((env && env.URLSCAN_API_KEY) || '').trim());
     out.sources.urlscan = us;
     if (us.ok && us.malicious > 0) add('urlscan_malicious', 45, 'urlscan.io عنده ' + us.malicious + ' سكان مصنّف خبيث للدومين ده');
     else if (us.ok && us.scanned === 0) out.reasons.push({ id: 'urlscan_no_scans', weight: 0, detail: 'مفيش سكانات سابقة على urlscan للدومين' });
@@ -556,7 +886,8 @@ export async function scanUrl(rawUrl) {
 
   // 11) عمر الدومين من RDAP
   if (!/^\d{1,3}(\.\d{1,3}){3}$/.test(host) && labels.length >= 2) {
-    const age = await rdapAgeDays(domain);
+    let age = { ok: false, error: 'unavailable' };
+    try { age = await rdapAgeDays(domain); } catch (e) { age = { ok: false, error: String((e && e.message) || e).slice(0, 80) }; }
     if (age.ok) {
       out.sources.rdap = { ok: true, domain, ageDays: age.days, registered: age.registered };
       if (age.days <= 30) add('new_domain', 40, 'الدومين متسجل من ' + age.days + ' يوم بس');
@@ -997,6 +1328,33 @@ export function scoreFromGradioSse(sse) {
   return null;
 }
 
+// رد الـSpace الجديد: [نص تفسيري, {synthetic_probability, label, reason}].
+// الصيغة القديمة كانت نص فيه نسبة مكتوبة، فبنقبل الاتنين.
+export function parseGradioReply(sse) {
+  const lines = String(sse || '').split(/\r?\n/);
+  for (const line of lines) {
+    if (!line.startsWith('data:')) continue;
+    const payload = line.slice(5).trim();
+    if (!payload || payload === 'null') continue;
+    let arr = null;
+    try { arr = JSON.parse(payload); } catch (e) { continue; }
+    if (!Array.isArray(arr) || !arr.length) continue;
+    for (const item of arr) {
+      if (!item || typeof item !== 'object') continue;
+      const p = Number(item.synthetic_probability);
+      if (!Number.isFinite(p)) continue;
+      if (item.reason === 'feature_unavailable') {
+        return { error: 'المحرك مش قادر يقيس الصورة دي (أقل من ٢٥٦×٢٥٦ أو مش واضحة)' };
+      }
+      return { score: Math.min(1, Math.max(0, p)) };
+    }
+    const old = scoreFromGradioSse(sse);
+    if (old !== null) return { score: old };
+    return { error: 'الرد مفيهوش نسبة مفهومة' };
+  }
+  return { error: 'الرد فاضي من الـSpace' };
+}
+
 // المحرك ٢: موديل مفتوح على Hugging Face Space (Gradio API) — من غير توكن ولا فلوس.
 // المسار: رفع الصورة → تشغيل classify_image → قراءة نسبة التوليد من الرد.
 async function huggingfaceEngine(env, input) {
@@ -1029,9 +1387,9 @@ async function huggingfaceEngine(env, input) {
       const out = await fetch(HF_SPACE + HF_SPACE_ENDPOINT + '/' + encodeURIComponent(eventId), { signal });
       if (!out.ok) throw new Error('stream http ' + out.status);
       const sse = await out.text();
-      const sc = scoreFromGradioSse(sse);
-      if (sc === null) throw new Error('الرد مفيهوش نسبة مفهومة');
-      return sc;
+      const parsed = parseGradioReply(sse);
+      if (parsed.error) throw new Error(parsed.error);
+      return parsed.score;
     });
     return { name, verdict: verdictFor(score), score_pct: Math.round(score * 100), ms: Date.now() - t0, model: HF_SPACE_MODEL };
   } catch (e) {
@@ -1432,7 +1790,7 @@ export default {
       return handleUnlock(request, env, cors);
     }
 
-    const isScan = url.pathname.startsWith('/v1/scan/') || url.pathname.startsWith('/scan/');
+    const isScan = url.pathname.startsWith('/v1/scan/') || url.pathname.startsWith('/scan/') || url.pathname.startsWith('/v1/lookup/') || url.pathname.startsWith('/lookup/');
     const isAdmin = url.pathname === '/v1/admin/verify';
     if (request.method !== 'POST' || (!isChat && !isImage && !isScan && !isAdmin)) {
       return json({ error: { message: 'استخدم POST على /v1/chat/completions أو /v1/images أو /v1/scan/url أو /v1/scan/image أو /v1/scan/hash' } }, 404, cors);
@@ -1551,8 +1909,18 @@ export default {
     // طلب فيه صورة: بيتقفل على مزوده، مش بيتحوّل لغيره. شوف الشرح عند ترتيب المحاولات تحت.
     const vision = payloadHasImage(body);
 
+    if (url.pathname === '/v1/lookup/domain' || url.pathname === '/lookup/domain') {
+      const r = await lookupDomain(env, String(body.url || ''), st, !!body.fresh);
+      const code = r.ok ? 200 : 400;
+      return json(r, code, { ...cors, 'X-Aql-Kv': kvHeader(st) });
+    }
     if (url.pathname === '/v1/scan/url' || url.pathname === '/scan/url') {
-      const r = await scanUrl(String(body.url || ''));
+      let r;
+      try { r = await scanUrl(String(body.url || ''), env); }
+      catch (e) {
+        r = { url: String(body.url || ''), verdict: 'unknown', score: 0, reasons: [], sources: {},
+          error: { message: 'فحص الرابط وقع في البروكسي: ' + String((e && e.message) || e).slice(0, 120) } };
+      }
       return json(r, 200, { ...cors, 'X-Aql-Kv': kvHeader(st) });
     }
     if (url.pathname === '/v1/scan/virustotal' || url.pathname === '/scan/virustotal') {
