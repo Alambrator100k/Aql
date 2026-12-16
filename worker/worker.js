@@ -471,11 +471,10 @@ async function fetchJson(url, opts, ms = 9000) {
 
 // Hybrid Analysis (CrowdStrike Falcon Sandbox): بحث بالبصمة
 async function hybridAnalysisHash(key, hash) {
-  const body = new URLSearchParams({ hash });
-  const r = await fetchJson('https://hybrid-analysis.com/api/v2/search/hash', {
-    method: 'POST',
-    headers: { 'api-key': key, 'User-Agent': 'Falcon Sandbox', 'Content-Type': 'application/x-www-form-urlencoded' },
-    body: body.toString()
+  // التوثيق بيقول POST /search/hash اتشال، والبديل GET /search/hash
+  const r = await fetchJson('https://hybrid-analysis.com/api/v2/search/hash?hash=' + encodeURIComponent(hash), {
+    method: 'GET',
+    headers: { 'api-key': key, 'User-Agent': 'Falcon Sandbox', 'Accept': 'application/json' }
   });
   if (r.status === 404) return { ok: true, verdict: 'مش معروف', detail: 'البصمة مش موجودة عندهم' };
   if (!r.ok) {
@@ -483,7 +482,8 @@ async function hybridAnalysisHash(key, hash) {
     return { ok: false, error: 'http ' + r.status + (msg ? ': ' + String(msg).slice(0, 70) : '') };
   }
   const j = r.json;
-  const first = Array.isArray(j) ? j[0] : (j && j[0]) || null;
+  // الرد الجديد GET: { sha256s: [...], reports: [...] }
+  const first = Array.isArray(j) ? j[0] : ((j && (j.reports && j.reports[0])) || (j && j[0]) || null);
   if (!first) return { ok: true, verdict: 'مش معروف', detail: 'مفيش تقرير للبصمة' };
   const verdict = String(first.verdict || first.threat_verdict || '').toLowerCase();
   const score = Number(first.threat_score);
@@ -584,7 +584,7 @@ export async function scanFileMulti(env, body, st) {
     return { ...out, ok: false, error: { code: 'bad_hash', message: 'لازم بصمة MD5 (32) أو SHA-1 (40) أو SHA-256 (64) بالهيكس.' } };
   }
 
-  const cacheKey = 'scanfile:v6:' + hash;
+  const cacheKey = 'scanfile:v15:' + hash;
   try {
     const hit = await kvGet(env, cacheKey, st);
     if (hit) {
