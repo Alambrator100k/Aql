@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import worker, { pickProvider, allowedModels, PROVIDERS, scoreFromGradioSse } from '../worker/worker.js';
+import worker, { pickProvider, allowedModels, PROVIDERS, scoreFromGradioSse, vtUrlId, verdictFromVtStats, summarizeVtReport } from '../worker/worker.js';
 
 /* ---------- بيئة مزيفة ---------- */
 function makeKV() {
@@ -430,4 +430,132 @@ test('قراءة النسبة من رد الـSpace في الحالتين', () =
   assert.equal(scoreFromGradioSse(spaceSse(1.0, 'real')), 0.01);
   assert.equal(scoreFromGradioSse('event: complete\ndata: ["مفيش نسبة"]\n'), null);
   assert.equal(scoreFromGradioSse(''), null);
+});
+
+/* ---------- فحص الروابط بـVirusTotal ---------- */
+const VT_BASE = 'https://www.virustotal.com/api/v3';
+
+function vtRequest({ proof, body }) {
+  return new Request('https://p.example/v1/scan/virustotal', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Origin: ORIGIN, 'X-Aql-Proof': proof },
+    body: JSON.stringify(body || {})
+  });
+}
+
+function vtReport(malicious, suspicious, harmless, undetected) {
+  const results = {};
+  for (let i = 0; i < malicious; i++) results['bad' + i] = { category: 'malicious', result: 'phishing' };
+  for (let i = 0; i < suspicious; i++) results['sus' + i] = { category: 'suspicious', result: 'suspicious' };
+  for (let i = 0; i < harmless; i++) results['ok' + i] = { category: 'harmless', result: 'clean' };
+  for (let i = 0; i < undetected; i++) results['un' + i] = { category: 'undetected', result: null };
+  return {
+    data: {
+      attributes: {
+        last_analysis_stats: { malicious, suspicious, harmless, undetected, timeout: 0 },
+        last_analysis_results: results,
+        last_analysis_date: 1797300000,
+        times_submitted: 12,
+        last_final_url: 'https://example.test/final'
+      }
+    }
+  };
+}
+
+test('vtUrlId = base64url من غير padding', () => {
+  assert.equal(vtUrlId('https://example.com'), 'aHR0cHM6Ly9leGFtcGxlLmNvbQ');
+});
+
+test('verdictFromVtStats: خبيث / مشبوه / نظيف / مش قادر أحكم', () => {
+  assert.equal(verdictFromVtStats({ malicious: 5, suspicious: 0, harmless: 60 }), 'خبيث');
+  assert.equal(verdictFromVtStats({ malicious: 1, suspicious: 2, harmless: 60 }), 'مشبوه');
+  assert.equal(verdictFromVtStats({ malicious: 0, suspicious: 0, harmless: 60, undetected: 5 }), 'نظيف');
+  assert.equal(verdictFromVtStats({}), 'مش قادر أحكم');
+});
+
+test('summarizeVtReport: بيعدّ المحركات ويسمّي اللي كشفته', () => {
+  const s = summarizeVtReport(vtReport(3, 1, 60, 5), 'https://bad.example', 'ID123');
+  assert.equal(s.engines.malicious, 3);
+  assert.equal(s.engines.suspicious, 1);
+  assert.equal(s.engines.flagged, 4);
+  assert.equal(s.engines.total, 69);
+  assert.equal(s.detections.length, 4);
+  assert.equal(s.detections[0].category, 'malicious');
+  assert.equal(s.vt_link, 'https://www.virustotal.com/gui/url/ID123');
+  assert.equal(s.verdict, 'خبيث');
+});
+
+test('من غير مفتاح VT: «مش متاح» من غير أي رقم', async () => {
+  const env = makeEnv();
+  const res = await worker.fetch(vtRequest({ proof: await proofHeader(env), body: { url: 'https://example.com' } }), env);
+  assert.equal(res.status, 502);
+  const body = await res.json();
+  assert.equal(body.verdict, 'مش متاح');
+  assert.equal(body.ok, false);
+  assert.equal(body.error.code, 'not_configured');
+  assert.equal(body.engines, undefined);
+});
+
+test('رابط مش صالح: «مش قادر أحكم» برسالة واضحة', async () => {
+  const env = makeEnv({ VT_API_KEY: 'k' });
+  const body = await (await worker.fetch(vtRequest({ proof: await proofHeader(env), body: { url: 'ftp://x' } }), env)).json();
+  assert.equal(body.ok, false);
+  assert.equal(body.verdict, 'مش قادر أحكم');
+  assert.equal(body.error.code, 'bad_url');
+});
+
+test('تقرير موجود: بيرجّع أرقام حقيقية + بيتخزن في الكاش', async () => {
+  const env = makeEnv({ VT_API_KEY: 'k' });
+  let calls = 0;
+  globalThis.fetch = async (url, init = {}) => {
+    calls++;
+    assert.equal(String(url).startsWith(VT_BASE + '/urls/'), true);
+    assert.equal(init.headers['x-apikey'], 'k');
+    return new Response(JSON.stringify(vtReport(0, 0, 65, 4)), { status: 200 });
+  };
+  const first = await (await worker.fetch(vtRequest({ proof: await proofHeader(env), body: { url: 'https://example.com' } }), env)).json();
+  assert.equal(first.ok, true);
+  assert.equal(first.verdict, 'نظيف');
+  assert.equal(first.engines.total, 69);
+  assert.equal(first.engines.flagged, 0);
+  assert.equal(first.cached, false);
+  assert.equal(first.quota.per_minute, 4);
+  const second = await (await worker.fetch(vtRequest({ proof: await proofHeader(env), body: { url: 'https://example.com' } }), env)).json();
+  assert.equal(second.cached, true);
+  assert.equal(calls, 1, 'الطلب التاني لازم ييجي من الكاش من غير نداء VT');
+});
+
+test('رابط متفحصش قبل كده (404): بيتبعت للتحليل وبيرجع «قيد التحليل»', async () => {
+  const env = makeEnv({ VT_API_KEY: 'k' });
+  const seen = [];
+  globalThis.fetch = async (url, init = {}) => {
+    seen.push({ url: String(url), method: (init.method || 'GET') });
+    if (String(url).includes('/urls/')) return new Response(JSON.stringify({ error: { code: 'NotFoundError' } }), { status: 404 });
+    return new Response(JSON.stringify({ data: { id: 'analysis-abc' } }), { status: 200 });
+  };
+  const body = await (await worker.fetch(vtRequest({ proof: await proofHeader(env), body: { url: 'https://new.example/x' } }), env)).json();
+  assert.equal(body.ok, true);
+  assert.equal(body.verdict, 'قيد التحليل');
+  assert.equal(body.analysis_id, 'analysis-abc');
+  assert.equal(seen.length, 2);
+  assert.equal(seen[1].method, 'POST');
+});
+
+test('حد الدقيقة: 429 واضح بعد ٤ طلبات', async () => {
+  const env = makeEnv({ VT_API_KEY: 'k' });
+  globalThis.fetch = async () => new Response(JSON.stringify(vtReport(0, 0, 60, 3)), { status: 200 });
+  const codes = [];
+  for (let i = 0; i < 5; i++) {
+    const res = await worker.fetch(vtRequest({ proof: await proofHeader(env), body: { url: 'https://example.com/p' + i } }), env);
+    codes.push(res.status);
+  }
+  assert.deepEqual(codes, [200, 200, 200, 200, 429]);
+});
+
+test('/health بيعلن عن فحص VirusTotal', async () => {
+  const env = makeEnv({ VT_API_KEY: 'k' });
+  const body = await (await worker.fetch(new Request('https://p.example/health', { headers: { Origin: ORIGIN } }), env)).json();
+  assert.equal(body.scan.virustotal.enabled, true);
+  assert.equal(body.scan.virustotal.endpoint, '/v1/scan/virustotal');
+  assert.equal(body.scan.virustotal.per_minute, 4);
 });
