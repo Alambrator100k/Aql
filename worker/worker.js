@@ -469,6 +469,22 @@ async function fetchJson(url, opts, ms = 9000) {
   } finally { clearTimeout(t); }
 }
 
+// اختيار الحكم من تقارير Hybrid Analysis: التقارير الفاشلة (state=ERROR) بتتطنش
+export function verdictFromHaReports(reports) {
+  const rp = (reports || []).filter(x => x && String(x.state || '').toUpperCase() === 'SUCCESS' && x.verdict);
+  if (!rp.length) return { verdict: 'مش معروف', detail: 'مفيش تحليل مكتمل للبصمة عندهم', malicious: false, raw: null };
+  // الأشد الأول: malicious > suspicious > no specific threat
+  const rank = { malicious: 3, suspicious: 2 };
+  const best = rp.slice().sort((a, b) => (rank[String(b.verdict).toLowerCase()] || 1) - (rank[String(a.verdict).toLowerCase()] || 1))[0];
+  const v = String(best.verdict || '').toLowerCase();
+  const verdict = v === 'malicious' ? 'خبيث' : (v === 'suspicious' ? 'مشبوه' : 'نظيف');
+  const bits = [v];
+  if (best.threat_score != null && Number.isFinite(Number(best.threat_score))) bits.push('threat score ' + best.threat_score);
+  if (best.av_detect != null && Number.isFinite(Number(best.av_detect))) bits.push(best.av_detect + ' محرك');
+  if (best.vx_family) bits.push(String(best.vx_family).slice(0, 30));
+  return { verdict, detail: bits.filter(Boolean).join(' — '), malicious: verdict === 'خبيث', raw: v };
+}
+
 // Hybrid Analysis (CrowdStrike Falcon Sandbox): بحث بالبصمة
 async function hybridAnalysisHash(key, hash) {
   // التوثيق بيقول POST /search/hash اتشال، والبديل GET /search/hash
@@ -482,20 +498,9 @@ async function hybridAnalysisHash(key, hash) {
     return { ok: false, error: 'http ' + r.status + (msg ? ': ' + String(msg).slice(0, 70) : '') };
   }
   const j = r.json;
-  // الرد الجديد GET: { sha256s: [...], reports: [...] }
-  const first = Array.isArray(j) ? j[0] : ((j && (j.reports && j.reports[0])) || (j && j[0]) || null);
-  if (!first) return { ok: true, verdict: 'مش معروف', detail: 'مفيش تقرير للبصمة' };
-  const verdict = String(first.verdict || first.threat_verdict || '').toLowerCase();
-  const score = Number(first.threat_score);
-  const av = Number(first.av_detect);
-  const malicious = /malicious|suspicious/.test(verdict) || (Number.isFinite(score) && score >= 50);
-  return {
-    ok: true,
-    verdict: malicious ? 'خبيث' : 'نظيف',
-    detail: (Number.isFinite(av) ? av + ' محرك كشفه' : (first.threat_score ? 'threat score ' + first.threat_score : 'تقرير موجود')) +
-      (first.vx_family ? ' — عائلة: ' + String(first.vx_family).slice(0, 30) : ''),
-    malicious
-  };
+  // الرد الجديد GET: { sha256s: [...], reports: [...] } — فيه تقارير فاشلة كتير (state=ERROR)
+  // والترتيب مش مضمون، فبنختار أحسن تقارير ناجحة بنفسنا.
+  return { ok: true, ...verdictFromHaReports(j && j.reports) };
 }
 
 // MetaDefender Cloud: /v4/hash/{hash}
@@ -584,7 +589,7 @@ export async function scanFileMulti(env, body, st) {
     return { ...out, ok: false, error: { code: 'bad_hash', message: 'لازم بصمة MD5 (32) أو SHA-1 (40) أو SHA-256 (64) بالهيكس.' } };
   }
 
-  const cacheKey = 'scanfile:v15:' + hash;
+  const cacheKey = 'scanfile:v20:' + hash;
   try {
     const hit = await kvGet(env, cacheKey, st);
     if (hit) {
@@ -688,14 +693,18 @@ export async function scanFileMulti(env, body, st) {
 
   // الحكم: من المحركات بس
   const flagged = out.engines.flagged || out.sources.some(x => x.ok && x.verdict === 'خبيث');
+  const suspicious = out.sources.some(x => x.ok && x.verdict === 'مشبوه');
   const answered = out.sources.filter(s => s.ok).length;
   if (flagged > 0) out.verdict = 'خبيث';
+  else if (suspicious) out.verdict = 'مشبوه';
   else if (out.engines.total > 0 && answered > 0) out.verdict = 'نظيف';
   else out.verdict = 'مش معروف';
 
   out.note = flagged > 0
     ? 'الحكم من المحركات اللي كشفت الملف، مش من أي تحليل محلي.'
-    : (out.engines.total > 0 ? 'مفيش محرك كشف الملف لحد دلوقتي — ده مش دليل إنه آمن.' : 'مفيش مصدر عرف البصمة دي.');
+    : (suspicious
+      ? 'مفيش محرك كشف الملف، بس فيه مصدر شايفه مشبوه — شوف التفاصيل تحت.'
+      : (out.engines.total > 0 ? 'مفيش محرك كشف الملف لحد دلوقتي — ده مش دليل إنه آمن.' : 'مفيش مصدر عرف البصمة دي.'));
   out.quota.ms = Date.now() - t0;
   try { await kvPut(env, cacheKey, JSON.stringify(out), { expirationTtl: SCAN_FILE_CACHE_HOURS * 3600 }, st); } catch (e) {}
   return out;
