@@ -589,7 +589,8 @@ export async function scanFileMulti(env, body, st) {
     return { ...out, ok: false, error: { code: 'bad_hash', message: 'لازم بصمة MD5 (32) أو SHA-1 (40) أو SHA-256 (64) بالهيكس.' } };
   }
 
-  const cacheKey = 'scanfile:v20:' + hash;
+  // الكاش بالمفاتيح اللي اتبعتت كلها — نفس الـsha256 مع md5 مختلف لازم يبقى نتيجة تانية
+  const cacheKey = 'scanfile:v21:' + hash + ':' + (md5 || '-') + ':' + (sha1 || '-');
   try {
     const hit = await kvGet(env, cacheKey, st);
     if (hit) {
