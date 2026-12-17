@@ -590,7 +590,7 @@ export async function scanFileMulti(env, body, st) {
   }
 
   // الكاش بالمفاتيح اللي اتبعتت كلها — نفس الـsha256 مع md5 مختلف لازم يبقى نتيجة تانية
-  const cacheKey = 'scanfile:v21:' + hash + ':' + (md5 || '-') + ':' + (sha1 || '-');
+  const cacheKey = 'scanfile:v23:' + hash + ':' + (md5 || '-') + ':' + (sha1 || '-');
   try {
     const hit = await kvGet(env, cacheKey, st);
     if (hit) {
