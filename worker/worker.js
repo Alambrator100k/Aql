@@ -531,14 +531,22 @@ async function openTipHash(key, hash) {
   if (r.status === 404) return { ok: true, verdict: 'مش معروف', detail: 'البصمة مش موجودة عندهم' };
   if (!r.ok) return { ok: false, error: 'http ' + r.status };
   const j = r.json || {};
-  const zone = String(j.Zone || '');
-  const malicious = /red|orange/i.test(zone);
-  const counts = (j.FileGeneralInfo && j.FileGeneralInfo.FileStatus) || {};
+  const zoneRaw = String(j.Zone || '');
+  const zone = zoneRaw.toLowerCase();
+  const statusRaw = String((j.FileGeneralInfo && j.FileGeneralInfo.FileStatus) || '');
+  const status = statusRaw.toLowerCase();
+  let verdict = 'مش معروف';
+  if (zone === 'red' || status === 'malware') verdict = 'خبيث';
+  else if (zone === 'orange' || zone === 'yellow' || status === 'adware' || status === 'riskware' || status === 'suspicious') verdict = 'مشبوه';
+  else if (zone === 'green' || status === 'clean') verdict = 'نظيف';
+  const bits = [];
+  if (zoneRaw) bits.push('منطقة ' + zoneRaw);
+  if (statusRaw) bits.push(statusRaw);
   return {
     ok: true,
-    verdict: zone ? (malicious ? 'خبيث' : 'نظيف') : 'مش معروف',
-    detail: zone ? 'منطقة ' + zone : 'رد من غير تصنيف',
-    malicious
+    verdict,
+    detail: bits.length ? bits.join(' — ') : 'رد من غير تصنيف',
+    malicious: verdict === 'خبيث'
   };
 }
 
@@ -590,7 +598,7 @@ export async function scanFileMulti(env, body, st) {
   }
 
   // الكاش بالمفاتيح اللي اتبعتت كلها — نفس الـsha256 مع md5 مختلف لازم يبقى نتيجة تانية
-  const cacheKey = 'scanfile:v23:' + hash + ':' + (md5 || '-') + ':' + (sha1 || '-');
+  const cacheKey = 'scanfile:v24:' + hash + ':' + (md5 || '-') + ':' + (sha1 || '-');
   try {
     const hit = await kvGet(env, cacheKey, st);
     if (hit) {
