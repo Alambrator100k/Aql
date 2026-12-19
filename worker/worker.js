@@ -83,7 +83,9 @@ export const PROVIDERS = {
     base: 'https://generativelanguage.googleapis.com/v1beta/openai',
     env: 'GEMINI_API_KEY',
     // gemini-2.5-flash اتشال: المزود رد 404 «no longer available to new users».
-    models: ['gemini-3.5-flash-lite']
+    // جيل Gemini 4 (١٩ ديسمبر ٢٠٢٦): helium ردّ رد حقيقي على الحصة المجانية، والباقي لأ:
+    // hydrogen = 503 «high demand» وعلّق بعدها، carbon وneon = 429 «quota exceeded» على الخطة المجانية.
+    models: ['gemini-helium', 'gemini-3.5-flash-lite']
   }
 };
 
