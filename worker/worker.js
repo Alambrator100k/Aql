@@ -19,6 +19,13 @@
 // أسرار المزودين:
 //   GROQ_API_KEY · GEMINI_API_KEY · OPENROUTER_API_KEY · COHERE_API_KEY
 
+// أقصى وقت نستناه لمزود واحد في الشات: بعد كده بنسيب الموديل ونكمل على اللي بعده.
+const CHAT_UPSTREAM_MS = 25000;
+// عدّاد دوران بسيط: بيخلّي كل طلب يبدأ من مزود بديل مختلف (توزيع حمل)
+let CHAT_ROTATION = 0;
+// طلبات شغالة دلوقتي: نفس الطلب من نفس الجلسة بيتشارك نفس النداء (دوسة مرتين ما تحسبش مرتين)
+const CHAT_INFLIGHT = new Map();
+
 export const PROVIDERS = {
   groq: {
     base: 'https://api.groq.com/openai/v1',
@@ -36,8 +43,7 @@ export const PROVIDERS = {
       'nvidia/nemotron-3.5-super-vl:free',
       'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free',
       'recursive/flint-v1.1:free',
-      'liquid/lfm-3-1.7b:free',
-      'nvidia/nemotron-3-ultra-550b-a55b:free'
+      'liquid/lfm-3-1.7b:free'
     ]
   },
   cohere: {
@@ -67,13 +73,9 @@ export const PROVIDERS = {
     base: 'https://integrate.api.nvidia.com/v1',
     env: 'NVIDIA_API_KEY',
     models: [
-      'nvidia/nemotron-3.5-bolt-e4b',
       'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning',
       'nvidia/nemotron-3.5-super-vl-120b-a12b',
-      'nvidia/nemotron-3-ultra-550b-a55b',
-      'qwen/qwen4-35b-a3b',
-      'z-ai/glm-5.3-flash',
-      'minimaxai/minimax-m3.1-flash'
+      'qwen/qwen4-35b-a3b'
     ]
   },
   // Gemini آخر خيار: بطيء (قياس ١٩.٩ ثانية على طلب صغير)، فمش في أي سلسلة بدائل.
@@ -81,14 +83,13 @@ export const PROVIDERS = {
     base: 'https://generativelanguage.googleapis.com/v1beta/openai',
     env: 'GEMINI_API_KEY',
     // gemini-2.5-flash اتشال: المزود رد 404 «no longer available to new users».
-    models: ['gemini-3.5-flash-lite', 'gemini-3.8-flash']
+    models: ['gemini-3.5-flash-lite']
   }
 };
 
 // موديلات بتشوف الصور: البوابة بتقفلها على مزودها (شوف منطق pin تحت).
 // لازم تتحدّث يدويًا لما نضيف موديل جديد بيشوف.
 export const VISION_MODELS = [
-  'gemini/gemini-3.8-flash',
   'gemini/gemini-3.5-flash-lite',
   'cf/@cf/mistralai/mistral-small-3.1-24b-instruct',
   'nvidia/nvidia/nemotron-3.5-super-vl-120b-a12b',
@@ -2069,6 +2070,9 @@ export default {
       return json({ challenge, difficulty, expiresIn: CHALLENGE_TTL }, 200, cors);
     }
 
+    // ---- توزيع الحمل: دوران على البدائل + منع تكرار الطلب + طابور قصير بدل الرفض ----
+    const rotation = ++CHAT_ROTATION;
+
     const isChat = url.pathname.endsWith('/chat/completions');
     const isImage = url.pathname === '/v1/images' || url.pathname === '/images';
     // قفل الفريق: من غير تحدي PoW، لكن بحد محاولات قاسي لكل IP
@@ -2077,8 +2081,9 @@ export default {
     }
 
     const isScan = url.pathname.startsWith('/v1/scan/') || url.pathname.startsWith('/scan/') || url.pathname.startsWith('/v1/lookup/') || url.pathname.startsWith('/lookup/');
+    const isTool = url.pathname.startsWith('/v1/tool/') || url.pathname.startsWith('/tool/') || url.pathname === '/v1/audit/site' || url.pathname === '/audit/site';
     const isAdmin = url.pathname === '/v1/admin/verify';
-    if (request.method !== 'POST' || (!isChat && !isImage && !isScan && !isAdmin)) {
+    if (request.method !== 'POST' || (!isChat && !isImage && !isScan && !isTool && !isAdmin)) {
       return json({ error: { message: 'استخدم POST على /v1/chat/completions أو /v1/images أو /v1/scan/url أو /v1/scan/image أو /v1/scan/hash' } }, 404, cors);
     }
 
@@ -2105,9 +2110,17 @@ export default {
 
     // حد لكل IP في الدقيقة (في الذاكرة، من غير كتابة على KV)
     const ip = request.headers.get('CF-Connecting-IP') || 'unknown';
-    const rl = ipMinuteBump(env, ip, num(env.PER_IP_MINUTE, 20));
+    // طابور قصير: لو الجهاز وصل حده في الدقيقة، بنستنى شوية ونحاول تاني
+    // بدل ما نرمي الطلب على طول. أقصى استنى ~8 ثواني، وبعدها رسالة واضحة.
+    let rl = ipMinuteBump(env, ip, num(env.PER_IP_MINUTE, 20));
     if (!rl.ok) {
-      return json({ error: { message: 'استنى دقيقة — وصلت لحد الطلبات من نفس الجهاز.' } }, 429, cors);
+      for (let i = 0; i < 4 && !rl.ok; i++) {
+        await new Promise(res => setTimeout(res, 2000));
+        rl = ipMinuteBump(env, ip, num(env.PER_IP_MINUTE, 20));
+      }
+      if (!rl.ok) {
+        return json({ error: { message: 'الطابور مليان دلوقتي — جرّب بعد دقيقة.', queued: true, retry_after: 60 } }, 429, { ...cors, 'Retry-After': '60' });
+      }
     }
 
     if (isAdmin) {
@@ -2125,6 +2138,128 @@ export default {
         failed: results.filter(r => !r.ok),
         verified: ok.map(r => ({ id: r.id, ms: r.ms }))
       }, 200, cors);
+    }
+
+    // ---- أدوات الشات: بحث ويب (Tavily)، قراءة نص من صورة (OCR.space)، بيانات IP (IPinfo) ----
+    const toolPath = url.pathname.replace(/^\/v1/, '');
+    if (toolPath === '/tool/search' || toolPath === '/tool/ocr' || toolPath === '/tool/ip' || toolPath === '/audit/site') {
+      let body = {};
+      try { body = await request.json(); } catch (e) { body = {}; }
+      if (toolPath === '/tool/search') {
+        if (!env.TAVILY_API_KEY) return json({ error: { message: 'أداة البحث مش متاحة (المفتاح مش متظبط).' } }, 503, cors);
+        const q = String((body && body.query) || '').trim().slice(0, 400);
+        if (!q) return json({ error: { message: 'ابعت query.' } }, 400, cors);
+        const r = await fetchJson('https://api.tavily.com/search', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ api_key: env.TAVILY_API_KEY, query: q, max_results: Math.min(Number(body.limit) || 5, 8), include_answer: true, search_depth: 'basic' })
+        }, 15000);
+        if (!r.ok) return json({ error: { message: 'البحث مردّش (' + r.status + ')' } }, 502, cors);
+        const j = r.json || {};
+        return json({
+          ok: true, query: q, answer: j.answer || null,
+          results: (j.results || []).map(x => ({ title: x.title || '', url: x.url || '', snippet: String(x.content || '').slice(0, 400) }))
+        }, 200, cors);
+      }
+      if (toolPath === '/tool/ip') {
+        if (!env.IPINFO_TOKEN) return json({ error: { message: 'أداة IP مش متاحة (المفتاح مش متظبط).' } }, 503, cors);
+        const ip = String((body && body.ip) || '').trim();
+        if (!/^[0-9a-fA-F:.]{3,45}$/.test(ip)) return json({ error: { message: 'ابعت ip صالح.' } }, 400, cors);
+        const r = await fetchJson('https://ipinfo.io/' + encodeURIComponent(ip) + '/json?token=' + encodeURIComponent(env.IPINFO_TOKEN), { headers: { Accept: 'application/json' } }, 9000);
+        if (!r.ok) return json({ error: { message: 'IPinfo مردّش (' + r.status + ')' } }, 502, cors);
+        const j = r.json || {};
+        return json({ ok: true, ip: j.ip || ip, city: j.city || null, region: j.region || null, country: j.country || null, org: j.org || null, hostname: j.hostname || null, loc: j.loc || null, timezone: j.timezone || null }, 200, cors);
+      }
+      if (toolPath === '/tool/ocr') {
+        if (!env.OCR_SPACE_API_KEY) return json({ error: { message: 'أداة OCR مش متاحة (المفتاح مش متظبط).' } }, 503, cors);
+        const b64 = String((body && (body.image_b64 || body.image)) || '').replace(/^data:[^,]+,/, '');
+        if (!b64 || b64.length < 100) return json({ error: { message: 'ابعت image_b64 (صورة صغيرة، أقل من ١ ميجا).' } }, 400, cors);
+        if (b64.length > 1400000) return json({ error: { message: 'الصورة كبيرة — خلّيها أقل من ١ ميجا.' } }, 413, cors);
+        const form = new FormData();
+        form.append('base64Image', 'data:image/png;base64,' + b64);
+        form.append('language', String((body && body.lang) || 'ara'));
+        form.append('OCREngine', '2');
+        form.append('isOverlayRequired', 'false');
+        const r = await fetchJson('https://api.ocr.space/parse/image', {
+          method: 'POST', headers: { apikey: env.OCR_SPACE_API_KEY }, body: form
+        }, 20000);
+        const j = r.json || {};
+        const parsed = (j.ParsedResults || [])[0] || {};
+        if (j.IsErroredOnProcessing) return json({ error: { message: String((j.ErrorMessage && (Array.isArray(j.ErrorMessage) ? j.ErrorMessage[0] : j.ErrorMessage)) || 'OCR فشل').slice(0, 120) } }, 502, cors);
+        return json({ ok: true, text: String(parsed.ParsedText || '').slice(0, 8000), lang: (body && body.lang) || 'ara' }, 200, cors);
+      }
+      // /audit/site — فحص إعدادات موقع: هيدرز، تحويلات، كوكيز، مسارات مكشوفة، طرق، CORS
+      if (toolPath === '/audit/site') {
+        let target = String((body && body.url) || '').trim();
+        if (!/^https?:\/\//i.test(target)) return json({ error: { message: 'لازم URL يبدأ بـhttp:// أو https://' } }, 400, cors);
+        let u;
+        try { u = new URL(target); } catch (e) { return json({ error: { message: 'URL غلط' } }, 400, cors); }
+        if (!/^https?:$/.test(u.protocol)) return json({ error: { message: 'بروتوكول مش مسموح' } }, 400, cors);
+        const base = u.origin;
+        const redirects = [];
+        let res = null, cur = u.href;
+        for (let i = 0; i < 5; i++) {
+          const r = await fetch(cur, { method: 'GET', redirect: 'manual', headers: { 'User-Agent': 'aql-audit/1.0' } });
+          redirects.push({ url: cur, status: r.status, location: r.headers.get('location') || null });
+          if (r.status >= 300 && r.status < 400 && r.headers.get('location')) {
+            cur = new URL(r.headers.get('location'), cur).href;
+            if (!/^https?:/i.test(cur)) break;
+            continue;
+          }
+          res = r; break;
+        }
+        const headers = {};
+        if (res) for (const [k, v] of res.headers.entries()) headers[k.toLowerCase()] = v;
+        const setCookie = res ? (res.headers.getSetCookie ? res.headers.getSetCookie() : []) : [];
+        const cookies = setCookie.map(c => {
+          const parts = c.split(';').map(x => x.trim());
+          const name = parts[0].split('=')[0];
+          const low = parts.map(x => x.toLowerCase());
+          return { name, secure: low.includes('secure'), http_only: low.includes('httponly'), same_site: (low.find(x => x.startsWith('samesite=')) || '').split('=')[1] || null };
+        });
+        let bodyText = '';
+        if (res) { try { bodyText = (await res.text()).slice(0, 4000); } catch (e) {} }
+        const probePaths = ['/.git/config', '/.env', '/backup.zip', '/admin', '/phpinfo.php', '/server-status'];
+        const probes = await Promise.all(probePaths.map(async path => {
+          try {
+            const r = await fetch(base + path, { method: 'GET', redirect: 'manual', headers: { 'User-Agent': 'aql-audit/1.0' } });
+            let snippet = '';
+            if (r.status === 200) { try { snippet = (await r.text()).slice(0, 160).replace(/\s+/g, ' '); } catch (e) {} }
+            return { path, status: r.status, exposed: r.status === 200, snippet };
+          } catch (e) { return { path, status: 0, exposed: false, snippet: '' }; }
+        }));
+        let methods = null;
+        try {
+          const r = await fetch(base + '/', { method: 'OPTIONS', headers: { 'User-Agent': 'aql-audit/1.0' } });
+          methods = { status: r.status, allow: r.headers.get('allow') || null, acao: r.headers.get('access-control-allow-origin') || null, acam: r.headers.get('access-control-allow-methods') || null };
+        } catch (e) {}
+        const corsProbe = await (async () => {
+          try {
+            const r = await fetch(base + '/', { headers: { Origin: 'https://audit.example', 'User-Agent': 'aql-audit/1.0' } });
+            return { status: r.status, allow_origin: r.headers.get('access-control-allow-origin') || null, allow_credentials: r.headers.get('access-control-allow-credentials') || null };
+          } catch (e) { return null; }
+        })();
+        const findings = [];
+        if (u.protocol === 'http:') findings.push({ level: 'high', text: 'الموقع بيشتغل على HTTP من غير تشفير.' });
+        if (redirects.length > 1 && !redirects.some(x => /^https:/.test(x.url))) findings.push({ level: 'medium', text: 'مفيش تحويل لـHTTPS.' });
+        if (!headers['strict-transport-security'] && u.protocol === 'https:') findings.push({ level: 'medium', text: 'HSTS مش متظبط.' });
+        if (!headers['content-security-policy']) findings.push({ level: 'low', text: 'مفيش Content-Security-Policy.' });
+        if (!headers['x-content-type-options']) findings.push({ level: 'low', text: 'مفيش X-Content-Type-Options: nosniff.' });
+        if (headers['x-powered-by']) findings.push({ level: 'low', text: 'السيرفر بيفصح عن تقنيته: ' + headers['x-powered-by'] });
+        for (const c of cookies) {
+          if (!c.secure) findings.push({ level: 'medium', text: 'كوكي «' + c.name + '» مش Secure.' });
+          if (!c.http_only) findings.push({ level: 'medium', text: 'كوكي «' + c.name + '» مش HttpOnly.' });
+        }
+        for (const p of probes) if (p.exposed) findings.push({ level: 'high', text: 'مسار مكشوف: ' + p.path });
+        if (corsProbe && corsProbe.allow_origin === '*') findings.push({ level: 'medium', text: 'CORS مفتوح للكل (*).' });
+        if (methods && methods.allow && /TRACE|PUT|DELETE/i.test(methods.allow)) findings.push({ level: 'medium', text: 'طرق واسعة مسموحة: ' + methods.allow });
+        return json({
+          ok: true, url: u.href, final_url: redirects.length ? redirects[redirects.length - 1].url : u.href,
+          status: res ? res.status : null, redirects, headers, cookies, probes, methods, cors: corsProbe,
+          title: (bodyText.match(/<title[^>]*>([^<]{0,120})/i) || [])[1] || null,
+          findings, note: 'TLS/الشهادة مش بتتقري من الـworker — افحصها من المتصفح أو crt.sh.'
+        }, 200, cors);
+      }
     }
 
     // فحص صورة: نقبل multipart (حقل image أو file) أو JSON فيه image_b64، والسقف ٥ ميجا
@@ -2256,6 +2391,20 @@ export default {
     }
 
     const hot = hotState(env);
+    // منع الطلب المكرر: نفس الرسايل ونفس الموديل ونفس الجلسة = نفس النداء
+    const sessionId = String(request.headers.get('X-Aql-Session') || '');
+    let dedupeKey = '';
+    if (!vision && sessionId && body && Array.isArray(body.messages) && body.messages.length) {
+      dedupeKey = await sha256Hex(sessionId + '|' + String(body.model || '') + '|' + JSON.stringify(body.messages));
+      const running = CHAT_INFLIGHT.get(dedupeKey);
+      if (running) {
+        try {
+          const shared = await running;
+          return new Response(shared.body, { status: 200, headers: { ...shared.headers, ...cors, 'X-Aql-Dedup': '1' } });
+        } catch (e) { /* النداء الأصلي فشل: نكمل عادي */ }
+      }
+    }
+
     const sick = hot.sick || (hot.sick = new Map());
     const now = Date.now();
     // بصمة المفتاح (FNV-1a) عشان نعلّم المفتاح الباظ نفسه، مش مكانه في القايمة
@@ -2289,7 +2438,11 @@ export default {
 
     addProvider(id, model, false);
     if (!pinned) {
-      for (const fb of (FALLBACKS[id] || [])) {
+      const fbs = (FALLBACKS[id] || []).slice();
+      // دوران: كل طلب يبدأ من مزود مختلف عشان الحمل يتوزّع مش يقع كله على الأول
+      const shift = fbs.length ? (rotation % fbs.length) : 0;
+      const rotated = fbs.slice(shift).concat(fbs.slice(0, shift));
+      for (const fb of rotated) {
         const cut = fb.indexOf('/');
         addProvider(fb.slice(0, cut), fb.slice(cut + 1), true);
       }
@@ -2337,13 +2490,20 @@ export default {
 
       let upstream;
       try {
-        upstream = await fetch(a.pdef.base + '/chat/completions', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + a.key },
-          body: JSON.stringify(payload)
-        });
+        const ctl = new AbortController();
+        const to = setTimeout(() => ctl.abort(), CHAT_UPSTREAM_MS);
+        try {
+          upstream = await fetch(a.pdef.base + '/chat/completions', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + a.key },
+            body: JSON.stringify(payload),
+            signal: ctl.signal
+          });
+        } finally { clearTimeout(to); }
       } catch (e) {
-        return { status: 502, body: JSON.stringify({ error: { message: 'مش قادر أوصل لمزود ' + a.pid } }) };
+        const aborted = String((e && e.name) || '') === 'AbortError';
+        // موديل علّق: بنسيبه ونكمل على اللي بعده بدل ما الواجهة تستنى لدقيقة
+        return { status: aborted ? 504 : 502, body: JSON.stringify({ error: { message: aborted ? ('مزود ' + a.pid + ' خد وقت أطول من ' + Math.round(CHAT_UPSTREAM_MS / 1000) + ' ثانية') : ('مش قادر أوصل لمزود ' + a.pid) } }) };
       }
       const out = await upstream.text();
       if (upstream.status === 200) return { ok: true, body: out, a, ms: Date.now() - t0 };
@@ -2369,6 +2529,10 @@ export default {
     };
 
     const success = async (r, fallback) => {
+      if (dedupeKey && r && r.body) {
+        CHAT_INFLIGHT.set(dedupeKey, Promise.resolve({ body: r.body, headers: baseHeaders() }));
+        setTimeout(() => CHAT_INFLIGHT.delete(dedupeKey), 15000);
+      }
       // الموديل ده رد رد حقيقي: يتسجل في قايمة المتحقق منهم
       await markVerified(env, r.a.pid + '/' + r.a.modelName, r.ms || 0);
       const headers = { ...baseHeaders(), 'X-Aql-Model-Used': r.a.pid + '/' + r.a.modelName };
