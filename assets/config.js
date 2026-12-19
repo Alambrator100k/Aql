@@ -2,7 +2,8 @@
 // SHARED_PROXY_URL: رابط Cloudflare Worker اللي بيحتفظ بالمفاتيح الجاهزة جوه Cloudflare.
 // الـWorker بيطلب تحدي Proof-of-Work قبل كل طلب، وبيتحقق من الحصص والكوتا اليومية.
 export const SHARED_PROXY_URL = 'https://aql-proxy.alambrator.workers.dev/v1';
-export const SHARED_MODEL = 'gemini/gemini-3.5-flash-lite';
+// أسرع موديل مقاس فعليًا (متوسط ٣ نداءات، ١٩ ديسمبر ٢٠٢٦: 914ms) — ده الافتراضي للمستخدم
+export const SHARED_MODEL = 'groq/openai/gpt-oss-120b';
 
 // مواقع أيمن — كل رابط هنا اتأكد إنه بيرد 200 قبل ما يتكتب (١٢ ديسمبر ٢٠٢٦).
 export const SITES = [
