@@ -2188,18 +2188,22 @@ export default {
         if (j.IsErroredOnProcessing) return json({ error: { message: String((j.ErrorMessage && (Array.isArray(j.ErrorMessage) ? j.ErrorMessage[0] : j.ErrorMessage)) || 'OCR فشل').slice(0, 120) } }, 502, cors);
         return json({ ok: true, text: String(parsed.ParsedText || '').slice(0, 8000), lang: (body && body.lang) || 'ara' }, 200, cors);
       }
-      // /audit/site — فحص إعدادات موقع: هيدرز، تحويلات، كوكيز، مسارات مكشوفة، طرق، CORS
+      // /audit/site — فحص إعدادات موقع: هيدرز، تحويلات، كوكيز، مسارات مكشوفة، طرق، CORS، محتوى، كاش
       if (toolPath === '/audit/site') {
         let target = String((body && body.url) || '').trim();
         if (!/^https?:\/\//i.test(target)) return json({ error: { message: 'لازم URL يبدأ بـhttp:// أو https://' } }, 400, cors);
         let u;
         try { u = new URL(target); } catch (e) { return json({ error: { message: 'URL غلط' } }, 400, cors); }
         if (!/^https?:$/.test(u.protocol)) return json({ error: { message: 'بروتوكول مش مسموح' } }, 400, cors);
+        const UA = { 'User-Agent': 'aql-audit/1.0' };
         const base = u.origin;
+        const host = u.hostname;
+
+        // 1) سلسلة التحويلات + الهيدرز النهائية
         const redirects = [];
         let res = null, cur = u.href;
         for (let i = 0; i < 5; i++) {
-          const r = await fetch(cur, { method: 'GET', redirect: 'manual', headers: { 'User-Agent': 'aql-audit/1.0' } });
+          const r = await fetch(cur, { method: 'GET', redirect: 'manual', headers: UA });
           redirects.push({ url: cur, status: r.status, location: r.headers.get('location') || null });
           if (r.status >= 300 && r.status < 400 && r.headers.get('location')) {
             cur = new URL(r.headers.get('location'), cur).href;
@@ -2217,20 +2221,76 @@ export default {
           const low = parts.map(x => x.toLowerCase());
           return { name, secure: low.includes('secure'), http_only: low.includes('httponly'), same_site: (low.find(x => x.startsWith('samesite=')) || '').split('=')[1] || null };
         });
-        let bodyText = '';
-        if (res) { try { bodyText = (await res.text()).slice(0, 4000); } catch (e) {} }
-        const probePaths = ['/.git/config', '/.env', '/backup.zip', '/admin', '/phpinfo.php', '/server-status'];
+        let html = '';
+        if (res) { try { html = await res.text(); } catch (e) {} }
+
+        // 2) مسارات مكشوفة + قوائم مجلدات + robots/sitemap/security.txt
+        const probePaths = ['/.git/config', '/.env', '/backup.zip', '/admin', '/phpinfo.php', '/server-status',
+          '/.svn/entries', '/db.sql', '/wp-config.php.bak', '/crossdomain.xml', '/.well-known/security.txt', '/robots.txt', '/sitemap.xml'];
         const probes = await Promise.all(probePaths.map(async path => {
           try {
-            const r = await fetch(base + path, { method: 'GET', redirect: 'manual', headers: { 'User-Agent': 'aql-audit/1.0' } });
+            const r = await fetch(base + path, { method: 'GET', redirect: 'manual', headers: UA });
             let snippet = '';
             if (r.status === 200) { try { snippet = (await r.text()).slice(0, 160).replace(/\s+/g, ' '); } catch (e) {} }
             return { path, status: r.status, exposed: r.status === 200, snippet };
           } catch (e) { return { path, status: 0, exposed: false, snippet: '' }; }
         }));
+        const dirs = await Promise.all(['/assets/', '/img/'].map(async path => {
+          try {
+            const r = await fetch(base + path, { method: 'GET', redirect: 'manual', headers: UA });
+            let listing = false, sample = '';
+            if (r.status === 200) {
+              const t = (await r.text()).slice(0, 3000);
+              listing = /<title>\s*Index of|Directory listing for|\[To Parent Directory\]/i.test(t);
+              sample = (t.match(/<a [^>]*href="[^"]+"/g) || []).slice(0, 5).join(' ');
+            }
+            return { path, status: r.status, listing, sample: sample.slice(0, 200) };
+          } catch (e) { return { path, status: 0, listing: false, sample: '' }; }
+        }));
+
+        // 3) www + http
+        const wwwHost = /^www\./i.test(host) ? host.replace(/^www\./i, '') : 'www.' + host;
+        let www = null;
+        try {
+          const r = await fetch('https://' + wwwHost + '/', { method: 'GET', redirect: 'manual', headers: UA });
+          www = { host: wwwHost, resolves: true, status: r.status, location: r.headers.get('location') || null };
+        } catch (e) { www = { host: wwwHost, resolves: false, status: 0, location: null }; }
+        let httpProbe = null;
+        try {
+          const r = await fetch('http://' + host + '/', { method: 'GET', redirect: 'manual', headers: UA });
+          httpProbe = { status: r.status, location: r.headers.get('location') || null, to_https: /^https:/i.test(r.headers.get('location') || '') };
+        } catch (e) { httpProbe = { status: 0, location: null, to_https: false }; }
+
+        // 4) صفحة الخطأ: هل بتسرّب معلومات
+        const rnd = Math.random().toString(36).slice(2, 10);
+        let notFound = { path: '/pg-404-test-' + rnd, status: 0, leaks: [], body_bytes: 0 };
+        try {
+          const r = await fetch(base + '/pg-404-test-' + rnd, { method: 'GET', redirect: 'manual', headers: UA });
+          const t = await r.text();
+          const leaks = [];
+          if (/\b(nginx|apache|iis|lighttpd|caddy)\/[\d.]+/i.test(t)) leaks.push('نسخة السيرفر في الرد');
+          if (/stack trace|at [\w$.]+ \(.*:\d+:\d+\)/i.test(t)) leaks.push('stack trace');
+          if (/\/(var|home|usr|srv)\/[\w./-]+/.test(t)) leaks.push('مسار كامل على السيرفر');
+          if (/SQL syntax|mysql_|pg_query|ORA-\d{5}/i.test(t)) leaks.push('أخطاء قاعدة بيانات');
+          if (/PHP Warning|Notice:|Fatal error/i.test(t)) leaks.push('أخطاء PHP');
+          notFound = { path: '/pg-404-test-' + rnd, status: r.status, leaks, body_bytes: t.length };
+        } catch (e) {}
+
+        // 5) open redirect
+        let openRedirect = null;
+        try {
+          const probe = base + '/?next=https://example.org&redirect=https://example.org&url=https://example.org';
+          const r = await fetch(probe, { method: 'GET', redirect: 'manual', headers: UA });
+          const loc = r.headers.get('location') || '';
+          let offsite = false;
+          try { offsite = !!loc && new URL(loc, base).hostname !== host; } catch (e) {}
+          openRedirect = { status: r.status, location: loc || null, offsite };
+        } catch (e) { openRedirect = null; }
+
+        // 6) الطرق المسموحة + CORS
         let methods = null;
         try {
-          const r = await fetch(base + '/', { method: 'OPTIONS', headers: { 'User-Agent': 'aql-audit/1.0' } });
+          const r = await fetch(base + '/', { method: 'OPTIONS', headers: UA });
           methods = { status: r.status, allow: r.headers.get('allow') || null, acao: r.headers.get('access-control-allow-origin') || null, acam: r.headers.get('access-control-allow-methods') || null };
         } catch (e) {}
         const corsProbe = await (async () => {
@@ -2239,25 +2299,85 @@ export default {
             return { status: r.status, allow_origin: r.headers.get('access-control-allow-origin') || null, allow_credentials: r.headers.get('access-control-allow-credentials') || null };
           } catch (e) { return null; }
         })();
+
+        // 7) محتوى الصفحة (حقائق مش HTML)
+        const pick = (re) => { const m = html.match(re); return m ? m[1].trim().slice(0, 200) : null; };
+        const all = (re) => html.match(re) || [];
+        const imgTags = all(/<img\b[^>]*>/gi);
+        const extScripts = all(/<script\b[^>]*\bsrc=["']([^"']+)["'][^>]*>/gi).map(tag => {
+          const src = (tag.match(/src=["']([^"']+)["']/i) || [])[1] || '';
+          let h = '';
+          try { h = new URL(src, base).hostname; } catch (e) {}
+          const integrity = (tag.match(/integrity=["']([^"']+)["']/i) || [])[1] || null;
+          return { src: src.slice(0, 200), host: h, integrity };
+        }).slice(0, 20);
+        const forms = all(/<form\b[^>]*>/gi).map(tag => {
+          const action = (tag.match(/action=["']([^"']*)["']/i) || [])[1] || '';
+          const method = ((tag.match(/method=["']([^"']*)["']/i) || [])[1] || 'get').toLowerCase();
+          let insecure = false;
+          try { const a = new URL(action || '', u.href); insecure = a.protocol === 'http:'; } catch (e) {}
+          return { action: action.slice(0, 200), method, insecure };
+        }).slice(0, 10);
+        const emails = [...new Set(all(/[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}/gi))].slice(0, 5);
+        const libs = [];
+        for (const [name, re] of [['jquery', /jquery[.-]?v?([\d.]+)/i], ['bootstrap', /bootstrap[.-]?v?([\d.]+)/i], ['react', /react@?([\d.]+)/i], ['vue', /vue@?([\d.]+)/i], ['angular', /angular[.-]?v?([\d.]+)/i], ['fontawesome', /font-?awesome[.-]?v?([\d.]+)/i]]) {
+          const m = html.match(re);
+          if (m) libs.push({ name, version: m[1] || null });
+        }
+        const comments = all(/<!--([\s\S]{0,120}?)-->/g).map(c => c.replace(/<!--|-->/g, '').trim()).filter(Boolean).slice(0, 5);
+        const content = {
+          html_bytes: html.length,
+          lang: pick(/<html[^>]*\blang=["']([^"']+)["']/i),
+          title: pick(/<title[^>]*>([^<]{0,200})/i),
+          meta_description: pick(/<meta[^>]+name=["']description["'][^>]+content=["']([^"']*)["']/i),
+          meta_viewport: pick(/<meta[^>]+name=["']viewport["'][^>]+content=["']([^"']*)["']/i),
+          images_total: imgTags.length,
+          images_no_alt: imgTags.filter(t => !/\balt=/i.test(t)).length,
+          inline_scripts: all(/<script\b(?![^>]*\bsrc=)[^>]*>/gi).length,
+          external_scripts: extScripts,
+          forms,
+          emails,
+          generator: pick(/<meta[^>]+name=["']generator["'][^>]+content=["']([^"']*)["']/i),
+          libs,
+          comments
+        };
+        const cache = {
+          'cache-control': headers['cache-control'] || null,
+          expires: headers['expires'] || null,
+          etag: headers['etag'] || null,
+          age: headers['age'] || null
+        };
+
+        // 8) الملاحظات
         const findings = [];
         if (u.protocol === 'http:') findings.push({ level: 'high', text: 'الموقع بيشتغل على HTTP من غير تشفير.' });
-        if (redirects.length > 1 && !redirects.some(x => /^https:/.test(x.url))) findings.push({ level: 'medium', text: 'مفيش تحويل لـHTTPS.' });
+        if (httpProbe && httpProbe.status && !httpProbe.to_https) findings.push({ level: 'high', text: 'نسخة http مش بتحوّل لـhttps.' });
         if (!headers['strict-transport-security'] && u.protocol === 'https:') findings.push({ level: 'medium', text: 'HSTS مش متظبط.' });
         if (!headers['content-security-policy']) findings.push({ level: 'low', text: 'مفيش Content-Security-Policy.' });
         if (!headers['x-content-type-options']) findings.push({ level: 'low', text: 'مفيش X-Content-Type-Options: nosniff.' });
+        if (!headers['x-frame-options'] && !(headers['content-security-policy'] || '').includes('frame-ancestors')) findings.push({ level: 'low', text: 'مفيش X-Frame-Options ولا frame-ancestors (قابل للتضمين في iframe).' });
+        if (!headers['referrer-policy']) findings.push({ level: 'low', text: 'مفيش Referrer-Policy.' });
         if (headers['x-powered-by']) findings.push({ level: 'low', text: 'السيرفر بيفصح عن تقنيته: ' + headers['x-powered-by'] });
         for (const c of cookies) {
           if (!c.secure) findings.push({ level: 'medium', text: 'كوكي «' + c.name + '» مش Secure.' });
           if (!c.http_only) findings.push({ level: 'medium', text: 'كوكي «' + c.name + '» مش HttpOnly.' });
         }
         for (const p of probes) if (p.exposed) findings.push({ level: 'high', text: 'مسار مكشوف: ' + p.path });
+        for (const d of dirs) if (d.listing) findings.push({ level: 'high', text: 'فهرس مجلد مفتوح: ' + d.path });
         if (corsProbe && corsProbe.allow_origin === '*') findings.push({ level: 'medium', text: 'CORS مفتوح للكل (*).' });
         if (methods && methods.allow && /TRACE|PUT|DELETE/i.test(methods.allow)) findings.push({ level: 'medium', text: 'طرق واسعة مسموحة: ' + methods.allow });
+        if (openRedirect && openRedirect.offsite) findings.push({ level: 'high', text: 'open redirect: البارامتر بيرجّع Location برّه الدومين.' });
+        for (const l of notFound.leaks) findings.push({ level: 'medium', text: 'صفحة الخطأ بتسرّب: ' + l });
+        if (content.images_no_alt > 0) findings.push({ level: 'low', text: content.images_no_alt + ' صورة من غير alt.' });
+        for (const s of content.external_scripts) if (!s.integrity && s.host && s.host !== host) findings.push({ level: 'low', text: 'سكربت خارجي من غير integrity: ' + s.host });
+        for (const f of content.forms) if (f.insecure) findings.push({ level: 'high', text: 'فورم بيبعت على http: ' + f.action });
+
         return json({
           ok: true, url: u.href, final_url: redirects.length ? redirects[redirects.length - 1].url : u.href,
-          status: res ? res.status : null, redirects, headers, cookies, probes, methods, cors: corsProbe,
-          title: (bodyText.match(/<title[^>]*>([^<]{0,120})/i) || [])[1] || null,
-          findings, note: 'TLS/الشهادة مش بتتقري من الـworker — افحصها من المتصفح أو crt.sh.'
+          status: res ? res.status : null, redirects, headers, cookies, probes, dirs, www, http: httpProbe,
+          not_found: notFound, open_redirect: openRedirect, methods, cors: corsProbe,
+          content, cache, title: content.title, findings,
+          note: 'TLS/الشهادة وإصدارات الشيفرة مش بتتقري من الـworker (مفيش وصول للشهادة) — تتجاب من crt.sh أو المتصفح. Google Safe Browsing مش متاح مجانًا.'
         }, 200, cors);
       }
     }
