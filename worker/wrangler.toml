@@ -26,6 +26,11 @@ PROOF_DIFFICULTY = "4"
 PER_KEY_DAILY = "150"
 GLOBAL_DAILY = "800"
 PER_IP_MINUTE = "20"
+# أدوات الصوت والتمثيلات: سقف يومي على البروكسي كله
+TTS_DAILY = "60"
+STT_DAILY = "60"
+EMBED_DAILY = "200"
+IPREP_DAILY = "300"
 # سقف فحص الصور اليومي على البروكسي كله (خطة Sightengine المجانية: ٥٠٠ عملية/يوم)
 SIGHTENGINE_DAILY = "80"
 # سقف فحص VirusTotal (الخطة المجانية: ٤/دقيقة و٥٠٠/يوم — سايبين هامش)
@@ -37,5 +42,8 @@ VT_DAILY = "400"
 #   wrangler secret put GEMINI_API_KEY
 #   wrangler secret put OPENROUTER_API_KEY
 #   wrangler secret put COHERE_API_KEY
+#   wrangler secret put ELEVENLABS_API_KEY   # TTS (أصوات premade على الخطة المجانية)
+#   wrangler secret put DEEPGRAM_API_KEY     # STT (nova-3) و TTS بديل (aura)
+#   wrangler secret put ABUSEIPDB_API_KEY    # سمعة IP (1000 استعلام/يوم مجانًا)
 #   wrangler secret put SIGHTENGINE_USER     # api_user بتاع Sightengine
 #   wrangler secret put SIGHTENGINE_SECRET   # api_secret بتاع Sightengine
