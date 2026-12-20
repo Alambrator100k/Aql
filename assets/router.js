@@ -31,11 +31,6 @@ export function detectSkill(text) {
     return { id: 'url', arg: t };
   }
 
-  // ٦) لون
-  if (/^#?[0-9a-f]{6}$/i.test(t) || /^\d{1,3}\s*,\s*\d{1,3}\s*,\s*\d{1,3}$/.test(t)) {
-    return { id: 'color', arg: t };
-  }
-
   // ٧) JSON
   if (/^[[{]/.test(t) && /[\]}]$/.test(t) && t.length > 3) return { id: 'json', arg: t };
 
@@ -59,9 +54,6 @@ export function detectSkill(text) {
 
   // اختيار عشوائي
   if (/^(?:من\s*\d+\s*(?:ل|إلى|الى)[ـ\s]*\d+|اختار|اختر|random)/i.test(t)) return { id: 'random', arg: t };
-
-  // أرقام رومانية
-  if (/^[IVXLCDM]{2,}$/.test(t) || /^(?:روماني|roman)\s/i.test(t)) return { id: 'roman', arg: t };
 
   // ١٠) حاسبة خالصة
   if (MATH_ONLY.test(t) && /[\d٠-٩]/.test(t) && HAS_MATH_OP.test(t)) return { id: 'calc', arg: t };
