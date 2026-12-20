@@ -96,7 +96,7 @@ export const PROVIDERS = {
     // gemini-2.5-flash اتشال: المزود رد 404 «no longer available to new users».
     // جيل Gemini 4 (١٩ ديسمبر ٢٠٢٦): helium ردّ رد حقيقي على الحصة المجانية، والباقي لأ:
     // hydrogen = 503 «high demand» وعلّق بعدها، carbon وneon = 429 «quota exceeded» على الخطة المجانية.
-    models: ['gemini-helium', 'gemini-3.5-flash-lite']
+    models: ['gemini-3.5-flash-lite', 'gemini-helium']
   }
 };
 
@@ -2288,7 +2288,7 @@ export default {
 
     // ---- أدوات الشات: بحث ويب (Tavily)، قراءة نص من صورة (OCR.space)، بيانات IP (IPinfo) ----
     const toolPath = url.pathname.replace(/^\/v1/, '');
-    if (toolPath === '/tool/search' || toolPath === '/tool/ocr' || toolPath === '/tool/ip' || toolPath === '/tool/tts' || toolPath === '/tool/stt' || toolPath === '/tool/embed' || toolPath === '/tool/iprep' || toolPath === '/audit/site') {
+    if (toolPath === '/tool/search' || toolPath === '/tool/ocr' || toolPath === '/tool/ip' || toolPath === '/tool/tts' || toolPath === '/tool/stt' || toolPath === '/tool/embed' || toolPath === '/tool/iprep' || toolPath === '/tool/probe' || toolPath === '/audit/site') {
       let body = {};
       try { body = await request.json(); } catch (e) { body = {}; }
       if (toolPath === '/tool/search') {
@@ -2320,6 +2320,18 @@ export default {
         out.reputation = rep.ok ? rep.data : (rep.reason === 'no_key' ? null : { error: 'AbuseIPDB مردّش (' + rep.status + ')' });
         return json(out, 200, cors);
       }
+      // /tool/probe — نداء حقيقي واحد على موديل واحد من غير أي بديل: بيقول حالته الحقيقية عند المزود
+      if (toolPath === '/tool/probe') {
+        const id = String((body && body.model) || '').trim();
+        const known = allowedModels();
+        if (!known.includes(id)) return json({ error: { message: 'موديل مش في الكاتالوج: ' + id, count: known.length } }, 400, cors);
+        const q = await hotBump(env, 'q:probe:' + dayKey(), num(env.PROBE_DAILY, 120), 172800, st);
+        if (!q.ok) return json({ error: { message: 'حد الفحص اليومي خلص.' } }, 429, cors);
+        const r = await probe(env, id);
+        if (r.ok) await markVerified(env, id, r.ms);
+        return json({ ok: !!r.ok, model: id, status: r.status || 200, ms: r.ms || null, error: r.err || null }, 200, cors);
+      }
+
       // /tool/iprep — سمعة IP لوحدها على AbuseIPDB
       if (toolPath === '/tool/iprep') {
         if (!env.ABUSEIPDB_API_KEY) return json({ error: { message: 'أداة سمعة الـIP مش متاحة (المفتاح مش متظبط).' } }, 503, cors);
