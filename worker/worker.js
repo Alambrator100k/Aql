@@ -26,6 +26,16 @@ let CHAT_ROTATION = 0;
 // طلبات شغالة دلوقتي: نفس الطلب من نفس الجلسة بيتشارك نفس النداء (دوسة مرتين ما تحسبش مرتين)
 const CHAT_INFLIGHT = new Map();
 
+// أصوات ElevenLabs المتاحة على الخطة المجانية (اتجربت لايف ٢٠ ديسمبر ٢٠٢٦):
+// Sarah / Liam / Daniel / Adam بيرجعوا 200، وRachel (21m00Tcm4TlvDq8ikWAM) بقى 402 مدفوع.
+export const TTS_DEFAULT_VOICE = 'EXAVITQu4vr4xnSDxMaL';
+export const TTS_VOICES = [
+  { id: 'EXAVITQu4vr4xnSDxMaL', name: 'Sarah', note: 'أنثى، هادية' },
+  { id: 'TX3LPaxmHKxFdv7VOQHJ', name: 'Liam', note: 'ذكر، شاب' },
+  { id: 'onwK4e9ZLuTAKqWW03F9', name: 'Daniel', note: 'ذكر، خبري' },
+  { id: 'pNInz6obpgDQGcFmaJgB', name: 'Adam', note: 'ذكر، عميق' }
+];
+
 export const PROVIDERS = {
   groq: {
     base: 'https://api.groq.com/openai/v1',
@@ -1300,6 +1310,7 @@ export async function scanUrl(rawUrl, env = null) {
         }
       } else {
         out.sources.abuseipdb = { ok: false, error: 'مش لاقي IP للدومين' };
+        out.reasons.push({ id: 'no_dns', weight: 5, detail: 'الدومين مش بيردش على استعلام DNS (مفيش عنوان IP)' });
       }
     } catch (e) {
       out.sources.abuseipdb = { ok: false, error: String((e && e.message) || e).slice(0, 80) };
@@ -2158,7 +2169,7 @@ export default {
           search: !!env.TAVILY_API_KEY,
           ocr: !!env.OCR_SPACE_API_KEY,
           ip: !!env.IPINFO_TOKEN,
-          tts: { enabled: !!(env.ELEVENLABS_API_KEY || env.DEEPGRAM_API_KEY), engines: [env.ELEVENLABS_API_KEY ? 'elevenlabs' : null, env.DEEPGRAM_API_KEY ? 'deepgram' : null].filter(Boolean) },
+          tts: { enabled: !!(env.ELEVENLABS_API_KEY || env.DEEPGRAM_API_KEY), engines: [env.ELEVENLABS_API_KEY ? 'elevenlabs' : null, env.DEEPGRAM_API_KEY ? 'deepgram' : null].filter(Boolean), default_voice: TTS_DEFAULT_VOICE, voices: TTS_VOICES, fallback_voice: 'aura-asteria-en' },
           stt: { enabled: !!env.DEEPGRAM_API_KEY, model: 'nova-3' },
           iprep: { enabled: !!env.ABUSEIPDB_API_KEY, engine: 'abuseipdb' },
           embed: { enabled: !!env.AI, model: '@cf/baai/bge-base-en-v1.5' }
@@ -2356,7 +2367,7 @@ export default {
           if (!env.ELEVENLABS_API_KEY) {
             tried.push({ engine: 'elevenlabs', status: 0, error: 'المفتاح مش متظبط' });
           } else {
-            const voice = String((body && body.voice_id) || '21m00Tcm4TlvDq8ikWAM');
+            const voice = String((body && body.voice_id) || TTS_DEFAULT_VOICE);
             const r = await fetchB64('https://api.elevenlabs.io/v1/text-to-speech/' + encodeURIComponent(voice) + '?output_format=mp3_44100_128', {
               method: 'POST',
               headers: { 'xi-api-key': env.ELEVENLABS_API_KEY, 'Content-Type': 'application/json', Accept: 'audio/mpeg' },
