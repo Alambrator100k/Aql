@@ -1123,6 +1123,7 @@ async function streamReply(chat) {
 // بنرجع لمحرك المتصفح بنفس الواجهة — مفيش مكتبات جديدة ومفيش تحميل قبل الضغط.
 
 const TTS_VOICES = [
+  { id: 'browser', name: 'صوت المتصفح (محلي)' },
   { id: 'EXAVITQu4vr4xnSDxMaL', name: 'سارة' },
   { id: 'TX3LPaxmHKxFdv7VOQHJ', name: 'ليام' },
   { id: 'onwK4e9ZLuTAKqWW03F9', name: 'دانيال' },
@@ -1190,7 +1191,8 @@ async function speak(text, btn = null) {
   if (!clean) return;
   speaking = true;
   if (btn) btn.classList.add('is-on');
-  const voice = state.settings.voiceId || TTS_VOICES[0].id;
+  const voice = state.settings.voiceId || 'EXAVITQu4vr4xnSDxMaL';
+  if (voice === 'browser') { browserSpeak(clean); return; }
   const r = await toolViaWorker('/v1/tool/tts', { text: clean, voice_id: voice }, 30000);
   if (r.ok && r.data && r.data.audio_b64) {
     playBase64(r.data.audio_b64, r.data.mime);
@@ -1539,7 +1541,7 @@ function fillSettings() {
   $('#setTheme').value = s.theme;
   $('#setFont').value = s.font;
   $('#setVoiceOut').checked = !!s.voiceOut;
-  if ($('#setVoice')) $('#setVoice').value = s.voiceId || TTS_VOICES[0].id;
+  if ($('#setVoice')) $('#setVoice').value = s.voiceId || 'EXAVITQu4vr4xnSDxMaL';
   if ($('#setLen')) $('#setLen').value = s.len || 'short';
   if ($('#setTemp')) $('#setTemp').value = s.temp ?? 0.7;
   renderVersions();
@@ -1576,7 +1578,7 @@ function bindSettings() {
       o.value = v.id; o.textContent = v.name;
       sel.appendChild(o);
     }
-    sel.value = s.voiceId || TTS_VOICES[0].id;
+    sel.value = s.voiceId || 'EXAVITQu4vr4xnSDxMaL';
     sel.addEventListener('change', ev => { s.voiceId = ev.target.value; save(); });
   }
   if ($('#setLen')) $('#setLen').addEventListener('change', ev => { s.len = ev.target.value; save(); });
