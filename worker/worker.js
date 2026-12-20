@@ -91,12 +91,12 @@ export const PROVIDERS = {
 
 // موديلات بتشوف الصور: البوابة بتقفلها على مزودها (شوف منطق pin تحت).
 // لازم تتحدّث يدويًا لما نضيف موديل جديد بيشوف.
+// موديلات بتشوف الصور — دي بس اللي ردّت على صورة حقيقية (اختبار ٢٠ ديسمبر ٢٠٢٦):
+// mistral-small 1759ms وgemini-flash-lite 3902ms. التلاتة التانية (nemotron super-vl من nvidia
+// وopenrouter الاتنين) بيرجعوا 503 «Provider returned error» أو «content safety screening» مش متاح.
 export const VISION_MODELS = [
-  'gemini/gemini-3.5-flash-lite',
   'cf/@cf/mistralai/mistral-small-3.1-24b-instruct',
-  'nvidia/nvidia/nemotron-3.5-super-vl-120b-a12b',
-  'openrouter/nvidia/nemotron-3.5-super-vl:free',
-  'openrouter/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free'
+  'gemini/gemini-3.5-flash-lite'
 ];
 
 // ---- توليد الصور: Workers AI على الخطة المجانية (10,000 Neuron في اليوم، بتترجع 00:00 UTC) ----
@@ -220,12 +220,47 @@ export function pickProvider(model) {
   return { id: head, def, model: rest || def.models[0] };
 }
 
+// زمن الرد المقاس (متوسط ٣ نداءات، ١٩ ديسمبر ٢٠٢٦) بالمللي ثانية.
+// الترتيب ده هو اللي الواجهة بتعرضه، والأسرع هو الافتراضي لو المستخدم مش مختار.
+export const SPEED_MS = {
+  'groq/openai/gpt-oss-120b': 914,
+  'cf/@cf/meta/llama-3.3-70b-instruct-fp8-fast': 1003,
+  'gemini/gemini-3.5-flash-lite': 1116,
+  'groq/openai/gpt-oss-20b': 1117,
+  'cf/@cf/qwen/qwen2.5-coder-32b-instruct': 1181,
+  'openrouter/liquid/lfm-3-1.7b:free': 1182,
+  'cf/@cf/openai/gpt-oss-20b': 1195,
+  'cf/@cf/mistralai/mistral-small-3.1-24b-instruct': 1395,
+  'openrouter/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free': 1432,
+  'cohere/command-r-plus-08-2024': 1465,
+  'cf/@cf/openai/gpt-oss-120b': 1665,
+  'nvidia/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning': 1692,
+  'openrouter/nvidia/nemotron-3.5-super-vl:free': 1981,
+  'cohere/command-a-03-2025': 1983,
+  'cf/@cf/qwen/qwen3.8-27b': 1997,
+  'cf/@cf/ibm-granite/granite-4.0-h-micro': 2846,
+  'nvidia/nvidia/nemotron-3.5-super-vl-120b-a12b': 3381,
+  'cf/@cf/meta/llama-4-scout-17b-16e-instruct': 4114,
+  'gemini/gemini-helium': 4460,
+  'openrouter/recursive/flint-v1.1:free': 8475,
+  'nvidia/qwen/qwen4-35b-a3b': 22405
+};
+
 export function allowedModels() {
   const out = [];
   for (const [id, def] of Object.entries(PROVIDERS)) {
     for (const m of def.models) out.push(id + '/' + m);
   }
-  return out;
+  // الأسرع الأول: الواجهة بتعرض القايمة بترتيبها، فالترتيب هنا = ترتيب المستخدم
+  return out.sort((a, b) => (SPEED_MS[a] || 99999) - (SPEED_MS[b] || 99999));
+}
+
+// اختيار الموديل لما المستخدم مش محدد: رسالة قصيرة → الأسرع، رسالة محتاجة تفكير → أقوى موديل
+export function pickAutoModel(messages = [], hasImage = false) {
+  if (hasImage) return VISION_MODELS[0];
+  const text = String((messages[messages.length - 1] || {}).content || '');
+  const simple = text.length <= 220 && !/\b(اشرح|فسر|قارن|حلل|اكتب كود|برنامج|خطة|مقال|لخص|translate|explain|analyze|compare|write code|plan|essay)\b/i.test(text);
+  return simple ? 'groq/openai/gpt-oss-120b' : 'cohere/command-r-plus-08-2024';
 }
 
 // FLUX/SDXL مش بيفهموا العربي خالص (جربناها: "قطة سوداء على كنبة" طلعت صورة أكل،
@@ -2491,6 +2526,37 @@ export default {
 
     if (isImage) return handleImage(env, body, cors, st);
 
+    // فحص أي رابط في رسالة المستخدم تلقائيًا (نفس محرك فحص الروابط) ونلخّصه للرد
+    if (Array.isArray(body.messages) && body.messages.length) {
+      const lastMsg = body.messages[body.messages.length - 1] || {};
+      const rawText = typeof lastMsg.content === 'string'
+        ? lastMsg.content
+        : (Array.isArray(lastMsg.content) ? lastMsg.content.filter(p => p && p.type === 'text').map(p => p.text || '').join(' ') : '');
+      const urls = [...new Set((String(rawText).match(/https?:\/\/[^\s<>"')\]]+/gi) || []))].slice(0, 2);
+      if (urls.length) {
+        const lines = [];
+        for (const u of urls) {
+          try {
+            const r = await Promise.race([scanUrl(u, env), new Promise(res => setTimeout(() => res(null), 6000))]);
+            if (!r) { lines.push('- ' + u + ': الفحص خد وقت أطول من ٦ ثواني.'); continue; }
+            const label = { malicious: 'خبيث', suspicious: 'مشبوه', clean: 'مفيهوش حاجة ظاهرة', unknown: 'مش معروف', invalid: 'رابط غير صالح' }[r.verdict] || r.verdict;
+            const why = (r.reasons || []).filter(x => x && x.weight > 0).slice(0, 3).map(x => x.detail).join('؛ ');
+            lines.push('- ' + u + ': ' + label + (why ? ' — ' + why : ''));
+          } catch (e) { lines.push('- ' + u + ': الفحص وقع (' + String((e && e.message) || e).slice(0, 60) + ')'); }
+        }
+        body.messages = [
+          { role: 'system', content: 'نتيجة فحص الروابط اللي في رسالة المستخدم (محرك PhoneGuard، نتيجة آلية مش حكم نهائي):\n' + lines.join('\n') + '\nلخّصها في سطرين بالعربي في آخر ردك، وقول إنها نتيجة فحص آلي.' },
+          ...body.messages
+        ];
+      }
+    }
+
+    // «auto» أو من غير موديل: نختار حسب طول الرسالة (سريع للقصير، أقوى للطويل)
+    if (!body.model || String(body.model).toLowerCase() === 'auto') {
+      const msgs = Array.isArray(body.messages) ? body.messages : [];
+      const hasImg = msgs.some(m => Array.isArray(m && m.content) && m.content.some(p => p && p.type === 'image_url'));
+      body.model = pickAutoModel(msgs, hasImg);
+    }
     const { id, def, model } = pickProvider(body.model);
     if (!id || !def) {
       return json({ error: { message: 'اسم الموديل لازم يبدأ بمزود معروف: ' + Object.keys(PROVIDERS).join(' / ') } }, 400, cors);
@@ -2559,7 +2625,16 @@ export default {
     const pinned = vision || pinnedByCaller;
 
     addProvider(id, model, false);
-    if (!pinned) {
+    // الصورة: لو الموديل المطلوب وقع، بنجرب موديل vision تاني بدل ما نرفض الصورة
+    if (vision) {
+      for (const vm of VISION_MODELS) {
+        const cut = vm.indexOf('/');
+        const vpid = vm.slice(0, cut);
+        if (vpid === id && vm.slice(cut + 1) === model) continue;
+        addProvider(vpid, vm.slice(cut + 1), true);
+      }
+    }
+    if (!pinned || vision) {
       const fbs = (FALLBACKS[id] || []).slice();
       // دوران: كل طلب يبدأ من مزود مختلف عشان الحمل يتوزّع مش يقع كله على الأول
       const shift = fbs.length ? (rotation % fbs.length) : 0;
@@ -2572,6 +2647,9 @@ export default {
 
     // نسخة نضيفة من الطلب تطلع للمزود: من غير حقول البروكسي، ومن غير الموديل
     // (الموديل بيتحدد في كل محاولة على حدة)
+    // سقف توكينات صغير جدًا بيخلّي موديلات الاستدلال ترد فاضي (كل التوكينات تروح للتفكير)
+    if (body && typeof body.max_tokens === 'number' && body.max_tokens > 0 && body.max_tokens < 400) body.max_tokens = 400;
+    else if (body && body.max_tokens === undefined && body.max_completion_tokens === undefined) body.max_tokens = 800;
     const upstreamBody = { ...body };
     for (const k of PROXY_OWNED) delete upstreamBody[k];
     delete upstreamBody.model;
@@ -2682,8 +2760,8 @@ export default {
       lastBody = r.body;
     }
 
-    // مقفول (صورة أو pin): مفيش بدائل خالص. خطأ واضح، ومش بنبعت الصورة لحد تاني.
-    if (pinned) {
+    // مقفول بـpin من العميل: مفيش بدائل. أما الصورة فبنجرب موديل vision تاني قبل ما نرفض.
+    if (pinned && !vision) {
       const why = vision
         ? 'الطلب فيه صورة، فهو مقفول على المزود ' + id + ' ومش بيتحوّل لمزود تاني.'
         : 'الطلب مقفول على المزود ' + id + ' (pin) ومش بيتحوّل لمزود تاني.';
@@ -2717,9 +2795,12 @@ export default {
       lastBody = r.body;
     }
 
-    return new Response(lastBody || JSON.stringify({ error: { message: 'كل المفاتيح فشلت. جرّب بعد شوية أو حط مفتاحك.' } }), {
+    const allFailMsg = vision
+      ? 'موديلات الصور كلها مردّتش دلوقتي (' + (lastStatus || 'خطأ') + '). جرّب تاني بعد شوية.'
+      : 'كل المفاتيح فشلت. جرّب بعد شوية أو حط مفتاحك.';
+    return new Response(lastBody || JSON.stringify({ error: { message: allFailMsg } }), {
       status: lastStatus || 503,
-      headers: { ...baseHeaders(), ...cors }
+      headers: { ...baseHeaders(), ...cors, ...(vision ? { 'X-Aql-Pinned': '1' } : {}) }
     });
   }
 };
