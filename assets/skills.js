@@ -349,36 +349,6 @@ export function createSkills(ctx) {
       }
     },
     {
-      id: 'color',
-      title: 'تحويل ألوان',
-      desc: 'بين hex و rgb و hsl. مثال: #e6c076 أو 230,192,118',
-      example: '#e6c076',
-      run(arg) {
-        const raw = (typeof arg === 'string' ? arg : (arg.value || '')).trim();
-        let r, g, b;
-        const hex = raw.match(/^#?([0-9a-f]{6})$/i);
-        const rgb = raw.match(/(\d{1,3})\D+(\d{1,3})\D+(\d{1,3})/);
-        if (hex) { r = parseInt(hex[1].slice(0, 2), 16); g = parseInt(hex[1].slice(2, 4), 16); b = parseInt(hex[1].slice(4, 6), 16); }
-        else if (rgb) { r = +rgb[1]; g = +rgb[2]; b = +rgb[3]; }
-        else throw new Error('اكتب لون بالشكل #e6c076 أو 230,192,118');
-        if ([r, g, b].some(v => v < 0 || v > 255)) throw new Error('قيم RGB من ٠ لـ٢٥٥');
-        const toHex = v => v.toString(16).padStart(2, '0');
-        const rn = r / 255, gn = g / 255, bn = b / 255;
-        const max = Math.max(rn, gn, bn), min = Math.min(rn, gn, bn);
-        const l = (max + min) / 2;
-        let h = 0, sat = 0;
-        if (max !== min) {
-          const d = max - min;
-          sat = l > 0.5 ? d / (2 - max - min) : d / (max + min);
-          if (max === rn) h = ((gn - bn) / d + (gn < bn ? 6 : 0));
-          else if (max === gn) h = (bn - rn) / d + 2;
-          else h = (rn - gn) / d + 4;
-          h *= 60;
-        }
-        return { ok: true, text: `#${toHex(r)}${toHex(g)}${toHex(b)}\nrgb(${r}, ${g}, ${b})\nhsl(${Math.round(h)}, ${Math.round(sat * 100)}%, ${Math.round(l * 100)}%)` };
-      }
-    },
-    {
       id: 'json',
       title: 'فحص JSON',
       desc: 'بيتحقق من صحة JSON وبيعد مفاتيحه، وبيطلعه منسق.',
@@ -491,34 +461,6 @@ export function createSkills(ctx) {
           return { ok: true, text: `اختيار: ${items[rnd(items.length)]}` };
         }
         throw new Error('اكتب: من 1 لـ 100، أو اختار أ، ب، ج');
-      }
-    },
-    {
-      id: 'roman',
-      title: 'أرقام رومانية',
-      desc: 'تحويل بين الأرقام العربية والرومانية. مثال: 1987 أو MCMLXXXVII',
-      example: '1987',
-      run(arg) {
-        const raw = String(typeof arg === 'string' ? arg : (arg.text || '')).trim();
-        const t = raw.replace(/[٠-٩]/g, d => String(AR_DIGITS.indexOf(d))).replace(/[۰-۹]/g, d => String(AR_DIGITS_FA.indexOf(d))).toUpperCase();
-        const map = { I: 1, V: 5, X: 10, L: 50, C: 100, D: 500, M: 1000 };
-        if (/^\d+$/.test(t)) {
-          const n = parseInt(t, 10);
-          if (n < 1 || n > 3999) throw new Error('من ١ لـ ٣٩٩٩ بس');
-          const table = [[1000,'M'],[900,'CM'],[500,'D'],[400,'CD'],[100,'C'],[90,'XC'],[50,'L'],[40,'XL'],[10,'X'],[9,'IX'],[5,'V'],[4,'IV'],[1,'I']];
-          let out = '', rest = n;
-          for (const [v, sym] of table) { while (rest >= v) { out += sym; rest -= v; } }
-          return { ok: true, text: `${n} = ${out}` };
-        }
-        if (/^[IVXLCDM]+$/.test(t)) {
-          let total = 0;
-          for (let i = 0; i < t.length; i++) {
-            const cur = map[t[i]], next = map[t[i + 1]] || 0;
-            total += cur < next ? -cur : cur;
-          }
-          return { ok: true, text: `${t} = ${total}` };
-        }
-        throw new Error('اكتب رقم عربي (1987) أو روماني (MCMLXXXVII)');
       }
     },
     {
