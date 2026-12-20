@@ -1180,8 +1180,12 @@ function browserSpeak(clean) {
   if (ar) u.voice = ar;
   u.lang = ar ? ar.lang : 'ar-EG';
   u.rate = 1;
-  u.onend = () => { speaking = false; document.querySelectorAll('[data-act=speak].is-on').forEach(b => b.classList.remove('is-on')); };
+  const done = () => { speaking = false; document.querySelectorAll('[data-act=speak].is-on').forEach(b => b.classList.remove('is-on')); };
+  u.onend = done;
+  u.onerror = done;
   speaking = true;
+  // لو المتصفح ما بعتش onend (بيحصل كتير لما مفيش صوت متاح)، بنفكّ القفل بعد مدة تقديرية
+  setTimeout(() => { if (speaking) done(); }, Math.min(60000, 1200 + clean.length * 90));
   speechSynthesis.speak(u);
 }
 
