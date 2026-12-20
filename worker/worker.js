@@ -64,7 +64,8 @@ export const PROVIDERS = {
       '@cf/openai/gpt-oss-20b',
       '@cf/openai/gpt-oss-120b',
       '@cf/meta/llama-4-scout-17b-16e-instruct',
-      '@cf/qwen/qwen3.8-27b'
+      '@cf/qwen/qwen3.8-27b',
+      '@cf/meta/llama-3.1-8b-instruct'
     ]
   },
   // NVIDIA NIM: نفس صيغة OpenAI (integrate.api.nvidia.com). الخطة المجانية بتدي كريدتس،
@@ -505,6 +506,69 @@ async function fetchJson(url, opts, ms = 9000) {
   } catch (e) {
     return { status: 0, ok: false, json: null, text: '', error: String((e && e.name) || e) };
   } finally { clearTimeout(t); }
+}
+
+// نفس fetchJson بس بيرجع البايتات base64 — لملفات الصوت اللي بترجع من ElevenLabs وDeepgram.
+async function fetchB64(url, opts, ms = 30000) {
+  const ctl = new AbortController();
+  const t = setTimeout(() => ctl.abort(), ms);
+  try {
+    const r = await fetch(url, { ...opts, signal: ctl.signal });
+    const buf = await r.arrayBuffer();
+    const bytes = new Uint8Array(buf);
+    let bin = '';
+    for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+    return {
+      status: r.status,
+      ok: r.ok,
+      b64: bytes.length ? btoa(bin) : '',
+      bytes: bytes.length,
+      contentType: r.headers.get('content-type') || '',
+      text: r.ok ? '' : new TextDecoder().decode(bytes.slice(0, 400))
+    };
+  } catch (e) {
+    return { status: 0, ok: false, b64: '', bytes: 0, contentType: '', text: '', error: String((e && e.name) || e) };
+  } finally { clearTimeout(t); }
+}
+
+// ---- AbuseIPDB: سمعة IP (مع كاش ٦ ساعات عشان الحصة اليومية) ----
+async function abuseIpdb(env, ip, st) {
+  if (!env.ABUSEIPDB_API_KEY) return { ok: false, status: 0, data: null, reason: 'no_key' };
+  const key = 'abuse:' + ip;
+  const cached = await kvGet(env, key, st);
+  if (cached) {
+    try { return { ok: true, data: JSON.parse(cached), cached: true }; } catch (e) {}
+  }
+  const r = await fetchJson('https://api.abuseipdb.com/api/v2/check?ipAddress=' + encodeURIComponent(ip) + '&maxAgeInDays=90', {
+    headers: { Key: env.ABUSEIPDB_API_KEY, Accept: 'application/json' }
+  }, 12000);
+  const d = r.json && r.json.data;
+  if (!r.ok || !d) return { ok: false, status: r.status, data: null, reason: r.text ? String(r.text).slice(0, 120) : 'no_data' };
+  const out = {
+    ip: d.ipAddress || ip,
+    score: typeof d.abuseConfidenceScore === 'number' ? d.abuseConfidenceScore : null,
+    reports: d.totalReports || 0,
+    country: d.countryCode || null,
+    isp: d.isp || null,
+    domain: d.domain || null,
+    usage: d.usageType || null,
+    distinct_users: d.numDistinctUsers || 0,
+    last_reported: d.lastReportedAt || null,
+    whitelisted: !!d.isWhitelisted,
+    verdict: (d.abuseConfidenceScore >= 75) ? 'خطر' : (d.abuseConfidenceScore >= 25) ? 'مشبوه' : 'نضيف'
+  };
+  try { await kvPut(env, key, JSON.stringify(out), { expirationTtl: 21600 }, st); } catch (e) {}
+  return { ok: true, data: out, cached: false };
+}
+
+// تحويل دومين لعنوان IP عبر DNS-over-HTTPS بتاع Cloudflare (مفيش DNS مباشر في Workers).
+async function resolveIpv4(host) {
+  const r = await fetchJson('https://cloudflare-dns.com/dns-query?name=' + encodeURIComponent(host) + '&type=A', {
+    headers: { Accept: 'application/dns-json' }
+  }, 8000);
+  const answers = (r.json && r.json.Answer) || [];
+  const a = answers.find(x => x.type === 1 && /^[0-9.]+$/.test(String(x.data || '')));
+  return a ? String(a.data) : null;
 }
 
 // اختيار الحكم من تقارير Hybrid Analysis: التقارير الفاشلة (state=ERROR) بتتطنش
@@ -1218,6 +1282,27 @@ export async function scanUrl(rawUrl, env = null) {
       else if (age.days <= 90) add('young_domain', 15, 'الدومين عمره ' + age.days + ' يوم');
     } else {
       out.sources.rdap = { ok: false, domain, error: age.error || 'unavailable' };
+    }
+  }
+
+  // 12) سمعة الـIP اللي الدومين واقف عليه (AbuseIPDB) — بند إضافي، ومش بيوقف الفحص لو فشل
+  if (env && env.ABUSEIPDB_API_KEY && !/^\d{1,3}(\.\d{1,3}){3}$/.test(host)) {
+    try {
+      const ip = await resolveIpv4(domain);
+      if (ip) {
+        const rep = await abuseIpdb(env, ip, null);
+        if (rep.ok) {
+          out.sources.abuseipdb = { ok: true, ip, ...rep.data };
+          if (rep.data.score >= 75) add('ip_reputation_bad', 35, 'الـIP بتاع الدومين (' + ip + ') عليه ' + rep.data.reports + ' تقرير إساءة ودرجة ثقة ' + rep.data.score + '٪');
+          else if (rep.data.score >= 25) out.reasons.push({ id: 'ip_reputation_mid', weight: 10, detail: 'سمعة الـIP (' + ip + ') متوسطة: درجة ' + rep.data.score + '٪ و' + rep.data.reports + ' تقرير' });
+        } else {
+          out.sources.abuseipdb = { ok: false, ip, error: rep.reason || 'unavailable' };
+        }
+      } else {
+        out.sources.abuseipdb = { ok: false, error: 'مش لاقي IP للدومين' };
+      }
+    } catch (e) {
+      out.sources.abuseipdb = { ok: false, error: String((e && e.message) || e).slice(0, 80) };
     }
   }
 
@@ -2063,7 +2148,20 @@ export default {
           perKeyDaily: num(env.PER_KEY_DAILY, 150),
           globalDaily: num(env.GLOBAL_DAILY, 800),
           perIpMinute: num(env.PER_IP_MINUTE, 20),
-          imageDaily: num(env.IMAGE_DAILY, 40)
+          imageDaily: num(env.IMAGE_DAILY, 40),
+          ttsDaily: num(env.TTS_DAILY, 60),
+          sttDaily: num(env.STT_DAILY, 60),
+          embedDaily: num(env.EMBED_DAILY, 200),
+          iprepDaily: num(env.IPREP_DAILY, 300)
+        },
+        tools: {
+          search: !!env.TAVILY_API_KEY,
+          ocr: !!env.OCR_SPACE_API_KEY,
+          ip: !!env.IPINFO_TOKEN,
+          tts: { enabled: !!(env.ELEVENLABS_API_KEY || env.DEEPGRAM_API_KEY), engines: [env.ELEVENLABS_API_KEY ? 'elevenlabs' : null, env.DEEPGRAM_API_KEY ? 'deepgram' : null].filter(Boolean) },
+          stt: { enabled: !!env.DEEPGRAM_API_KEY, model: 'nova-3' },
+          iprep: { enabled: !!env.ABUSEIPDB_API_KEY, engine: 'abuseipdb' },
+          embed: { enabled: !!env.AI, model: '@cf/baai/bge-base-en-v1.5' }
         },
         images: { enabled: !!env.AI, models: Object.keys(IMAGE_MODELS), aspects: Object.keys(ASPECTS) },
         scan: {
@@ -2121,7 +2219,7 @@ export default {
     const isTool = url.pathname.startsWith('/v1/tool/') || url.pathname.startsWith('/tool/') || url.pathname === '/v1/audit/site' || url.pathname === '/audit/site';
     const isAdmin = url.pathname === '/v1/admin/verify';
     if (request.method !== 'POST' || (!isChat && !isImage && !isScan && !isTool && !isAdmin)) {
-      return json({ error: { message: 'استخدم POST على /v1/chat/completions أو /v1/images أو /v1/scan/url أو /v1/scan/image أو /v1/scan/hash' } }, 404, cors);
+      return json({ error: { message: 'استخدم POST على /v1/chat/completions أو /v1/images أو /v1/tool/tts أو /v1/tool/stt أو /v1/tool/embed أو /v1/scan/url أو /v1/scan/image أو /v1/scan/hash' } }, 404, cors);
     }
 
     // CORS طبقة واحدة بس، مش التحقق الأساسي
@@ -2179,7 +2277,7 @@ export default {
 
     // ---- أدوات الشات: بحث ويب (Tavily)، قراءة نص من صورة (OCR.space)، بيانات IP (IPinfo) ----
     const toolPath = url.pathname.replace(/^\/v1/, '');
-    if (toolPath === '/tool/search' || toolPath === '/tool/ocr' || toolPath === '/tool/ip' || toolPath === '/audit/site') {
+    if (toolPath === '/tool/search' || toolPath === '/tool/ocr' || toolPath === '/tool/ip' || toolPath === '/tool/tts' || toolPath === '/tool/stt' || toolPath === '/tool/embed' || toolPath === '/tool/iprep' || toolPath === '/audit/site') {
       let body = {};
       try { body = await request.json(); } catch (e) { body = {}; }
       if (toolPath === '/tool/search') {
@@ -2205,8 +2303,25 @@ export default {
         const r = await fetchJson('https://ipinfo.io/' + encodeURIComponent(ip) + '/json?token=' + encodeURIComponent(env.IPINFO_TOKEN), { headers: { Accept: 'application/json' } }, 9000);
         if (!r.ok) return json({ error: { message: 'IPinfo مردّش (' + r.status + ')' } }, 502, cors);
         const j = r.json || {};
-        return json({ ok: true, ip: j.ip || ip, city: j.city || null, region: j.region || null, country: j.country || null, org: j.org || null, hostname: j.hostname || null, loc: j.loc || null, timezone: j.timezone || null }, 200, cors);
+        const out = { ok: true, ip: j.ip || ip, city: j.city || null, region: j.region || null, country: j.country || null, org: j.org || null, hostname: j.hostname || null, loc: j.loc || null, timezone: j.timezone || null };
+        // دمج سمعة AbuseIPDB في نفس الرد لو المفتاح متظبط
+        const rep = await abuseIpdb(env, out.ip, st);
+        out.reputation = rep.ok ? rep.data : (rep.reason === 'no_key' ? null : { error: 'AbuseIPDB مردّش (' + rep.status + ')' });
+        return json(out, 200, cors);
       }
+      // /tool/iprep — سمعة IP لوحدها على AbuseIPDB
+      if (toolPath === '/tool/iprep') {
+        if (!env.ABUSEIPDB_API_KEY) return json({ error: { message: 'أداة سمعة الـIP مش متاحة (المفتاح مش متظبط).' } }, 503, cors);
+        const ip = String((body && body.ip) || '').trim();
+        if (!/^[0-9a-fA-F:.]{3,45}$/.test(ip)) return json({ error: { message: 'ابعت ip صالح.' } }, 400, cors);
+        const daily = num(env.IPREP_DAILY, 300);
+        const q = await hotBump(env, 'q:iprep:' + dayKey(), daily, 172800, st);
+        if (!q.ok) return json({ error: { message: 'حد سمعة الـIP اليومي خلص (' + daily + ' استعلام).', daily } }, 429, cors);
+        const rep = await abuseIpdb(env, ip, st);
+        if (!rep.ok) return json({ error: { message: 'AbuseIPDB مردّش (' + rep.status + ')' } }, 502, cors);
+        return json({ ok: true, ...rep.data, cached: rep.cached }, 200, cors);
+      }
+
       if (toolPath === '/tool/ocr') {
         if (!env.OCR_SPACE_API_KEY) return json({ error: { message: 'أداة OCR مش متاحة (المفتاح مش متظبط).' } }, 503, cors);
         const b64 = String((body && (body.image_b64 || body.image)) || '').replace(/^data:[^,]+,/, '');
@@ -2225,6 +2340,102 @@ export default {
         if (j.IsErroredOnProcessing) return json({ error: { message: String((j.ErrorMessage && (Array.isArray(j.ErrorMessage) ? j.ErrorMessage[0] : j.ErrorMessage)) || 'OCR فشل').slice(0, 120) } }, 502, cors);
         return json({ ok: true, text: String(parsed.ParsedText || '').slice(0, 8000), lang: (body && body.lang) || 'ara' }, 200, cors);
       }
+      // /tool/tts — نص → صوت. ElevenLabs بالأصوات الـpremade الأول، ولو وقع أو الصوت مدفوع بنجرّب Deepgram aura.
+      if (toolPath === '/tool/tts') {
+        const text = String((body && body.text) || '').trim().slice(0, 5000);
+        if (!text) return json({ error: { message: 'ابعت text (أقصى ٥٠٠٠ حرف).' } }, 400, cors);
+        const daily = num(env.TTS_DAILY, 60);
+        const q = await hotBump(env, 'q:tts:' + dayKey(), daily, 172800, st);
+        if (!q.ok) return json({ error: { message: 'حد الصوت اليومي خلص (' + daily + ' طلب).', daily, retry_after: 3600 } }, 429, cors);
+        if (!env.ELEVENLABS_API_KEY && !env.DEEPGRAM_API_KEY) {
+          return json({ error: { message: 'أداة الصوت مش متاحة (مفيش مفتاح متظبط).' } }, 503, cors);
+        }
+        const engine = String((body && body.engine) || 'auto').toLowerCase();
+        const tried = [];
+        if (engine !== 'deepgram') {
+          if (!env.ELEVENLABS_API_KEY) {
+            tried.push({ engine: 'elevenlabs', status: 0, error: 'المفتاح مش متظبط' });
+          } else {
+            const voice = String((body && body.voice_id) || '21m00Tcm4TlvDq8ikWAM');
+            const r = await fetchB64('https://api.elevenlabs.io/v1/text-to-speech/' + encodeURIComponent(voice) + '?output_format=mp3_44100_128', {
+              method: 'POST',
+              headers: { 'xi-api-key': env.ELEVENLABS_API_KEY, 'Content-Type': 'application/json', Accept: 'audio/mpeg' },
+              body: JSON.stringify({ text, model_id: String((body && body.model_id) || 'eleven_multilingual_v2'), voice_settings: { stability: 0.5, similarity_boost: 0.75 } })
+            }, 30000);
+            if (r.ok && r.bytes > 1000) {
+              return json({ ok: true, engine: 'elevenlabs', voice_id: voice, mime: 'audio/mpeg', bytes: r.bytes, audio_b64: r.b64 }, 200, cors);
+            }
+            const paid = r.status === 402 || r.status === 403;
+            tried.push({ engine: 'elevenlabs', status: r.status, error: paid ? 'الصوت ده مش على الخطة المجانية — استخدم صوت premade.' : ('فشل (' + r.status + ')') });
+          }
+        }
+        if (env.DEEPGRAM_API_KEY && engine !== 'elevenlabs') {
+          const dmodel = String((body && body.dg_model) || 'aura-asteria-en');
+          const r = await fetchB64('https://api.deepgram.com/v1/speak?model=' + encodeURIComponent(dmodel), {
+            method: 'POST',
+            headers: { Authorization: 'Token ' + env.DEEPGRAM_API_KEY, 'Content-Type': 'application/json' },
+            body: JSON.stringify({ text })
+          }, 30000);
+          if (r.ok && r.bytes > 1000) {
+            return json({ ok: true, engine: 'deepgram', voice_id: dmodel, mime: r.contentType || 'audio/mpeg', bytes: r.bytes, audio_b64: r.b64, fallback_from: tried.length ? tried : null }, 200, cors);
+          }
+          tried.push({ engine: 'deepgram', status: r.status, error: 'فشل (' + r.status + ')' });
+        }
+        if (!tried.length) return json({ error: { message: 'أداة الصوت مش متاحة (مفيش مفتاح متظبط).' } }, 503, cors);
+        return json({ error: { message: 'الصوت مش راضي يتولد دلوقتي — جرّب صوت premade تاني أو بعد شوية.', tried } }, 502, cors);
+      }
+
+      // /tool/stt — صوت → نص على Deepgram (nova-3 افتراضيًا)
+      if (toolPath === '/tool/stt') {
+        if (!env.DEEPGRAM_API_KEY) return json({ error: { message: 'أداة الصوت→نص مش متاحة (المفتاح مش متظبط).' } }, 503, cors);
+        const b64 = String((body && (body.audio_b64 || body.audio)) || '').replace(/^data:[^,]+,/, '');
+        if (!b64 || b64.length < 100) return json({ error: { message: 'ابعت audio_b64 (صوت صغير، أقل من ٤ ميجا).' } }, 400, cors);
+        if (b64.length > 5600000) return json({ error: { message: 'الصوت كبير — خلّيه أقل من ٤ ميجا.' } }, 413, cors);
+        const daily = num(env.STT_DAILY, 60);
+        const q = await hotBump(env, 'q:stt:' + dayKey(), daily, 172800, st);
+        if (!q.ok) return json({ error: { message: 'حد التفريغ الصوتي اليومي خلص (' + daily + ' طلب).', daily, retry_after: 3600 } }, 429, cors);
+        let bin;
+        try { bin = Uint8Array.from(atob(b64), c => c.charCodeAt(0)); } catch (e) { return json({ error: { message: 'audio_b64 مش base64 صالح.' } }, 400, cors); }
+        const lang = String((body && body.lang) || 'ar');
+        const model = String((body && body.model) || 'nova-3');
+        const target = 'https://api.deepgram.com/v1/listen?model=' + encodeURIComponent(model) + '&smart_format=true&language=' + encodeURIComponent(lang);
+        const r = await fetchJson(target, {
+          method: 'POST',
+          headers: { Authorization: 'Token ' + env.DEEPGRAM_API_KEY, 'Content-Type': String((body && body.mime) || 'audio/wav') },
+          body: bin
+        }, 30000);
+        if (!r.ok) return json({ error: { message: 'Deepgram مردّش (' + r.status + ')' } }, 502, cors);
+        const j = r.json || {};
+        const channel = ((j.results || {}).channels || [])[0] || {};
+        const best = (channel.alternatives || [])[0] || {};
+        return json({
+          ok: true, text: String(best.transcript || '').slice(0, 8000),
+          confidence: typeof best.confidence === 'number' ? best.confidence : null,
+          words: (best.words || []).length, lang, model,
+          duration: (j.metadata || {}).duration || null
+        }, 200, cors);
+      }
+
+      // /tool/embed — تمثيلات نصية على Workers AI (bge-base-en-v1.5)، من غير مفتاح
+      if (toolPath === '/tool/embed') {
+        if (!env.AI) return json({ error: { message: 'Workers AI مش مربوط على الـworker.' } }, 503, cors);
+        const raw = body && (body.text || body.input);
+        const list = (Array.isArray(raw) ? raw : [raw]).map(x => String(x || '').trim().slice(0, 2000)).filter(Boolean).slice(0, 16);
+        if (!list.length) return json({ error: { message: 'ابعت text أو input (نص، أو مصفوفة نصوص لحد ١٦).' } }, 400, cors);
+        const daily = num(env.EMBED_DAILY, 200);
+        const q = await hotBump(env, 'q:embed:' + dayKey(), daily, 172800, st);
+        if (!q.ok) return json({ error: { message: 'حد التمثيلات اليومي خلص (' + daily + ' طلب).', daily } }, 429, cors);
+        let out;
+        try { out = await env.AI.run('@cf/baai/bge-base-en-v1.5', { text: list }); }
+        catch (e) { return json({ error: { message: 'Workers AI مردّش: ' + String((e && e.message) || e).slice(0, 120) } }, 502, cors); }
+        const vecs = (out && (out.data || (out.result && out.result.data))) || [];
+        return json({
+          ok: true, model: '@cf/baai/bge-base-en-v1.5',
+          count: vecs.length, dims: (vecs[0] || []).length,
+          embeddings: vecs.map(v => Array.from(v).map(x => Math.round(Number(x) * 1e6) / 1e6))
+        }, 200, cors);
+      }
+
       // /audit/site — فحص إعدادات موقع: هيدرز، تحويلات، كوكيز، مسارات مكشوفة، طرق، CORS، محتوى، كاش
       if (toolPath === '/audit/site') {
         let target = String((body && body.url) || '').trim();
