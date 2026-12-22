@@ -2140,6 +2140,9 @@ export default {
     if (url.pathname === '/health') {
       // قايمة الموديلات اللي ردّت رد حقيقي فعلًا (بعد آخر self-check أو آخر رد ناجح)
       const ver = await loadVerified(env);
+      // الموديلات اللي اتشالت من الكاتالوج ما تفضلش ظاهرة كـ«متحقق منها»: القايمة في الصفحة بتتبني من هنا
+      const allowedNow = new Set(allowedModels());
+      for (const id of Object.keys(ver)) if (!allowedNow.has(id)) delete ver[id];
       const vision = new Set(VISION_MODELS);
       const verified = Object.entries(ver)
         .map(([id, v]) => ({
