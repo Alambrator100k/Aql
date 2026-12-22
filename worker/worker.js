@@ -74,8 +74,7 @@ export const PROVIDERS = {
       '@cf/openai/gpt-oss-20b',
       '@cf/openai/gpt-oss-120b',
       '@cf/meta/llama-4-scout-17b-16e-instruct',
-      '@cf/qwen/qwen3.8-27b',
-      '@cf/meta/llama-3.1-8b-instruct'
+      '@cf/qwen/qwen3.8-27b'
     ]
   },
   // NVIDIA NIM: نفس صيغة OpenAI (integrate.api.nvidia.com). الخطة المجانية بتدي كريدتس،
@@ -2073,7 +2072,8 @@ async function probe(env, id) {
   const { id: pid, def, model } = pickProvider(id);
   if (!pid || !def) return { ok: false, status: 0, err: 'unknown provider' };
   const t0 = Date.now();
-  const tiny = { messages: [{ role: 'user', content: 'Reply with the single word: ok' }], max_tokens: 64 };
+  // ٤٠٠ توكن مش ٦٤: موديلات التفكير بترجع محتوى فاضي لو السقف صغير، وكانت بتتحسب «ميتة» غلط
+  const tiny = { messages: [{ role: 'user', content: 'Reply with the single word: ok' }], max_tokens: 400 };
   try {
     if (pid === 'cf') {
       if (!env.AI) return { ok: false, status: 0, err: 'no AI binding' };
