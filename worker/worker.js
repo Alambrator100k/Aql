@@ -2015,7 +2015,18 @@ function cfParams(payload) {
 function cfText(out) {
   if (typeof out === 'string') return out;
   if (!out || typeof out !== 'object') return '';
-  return String(out.response || out.result || '');
+  // Workers AI بيرجع أشكال مختلفة حسب الموديل: response، result نص، result.response،
+  // أو choices بصيغة OpenAI (موديلات التفكير بترجع في choices). الأول اللي فيه نص فعلي بيفوز.
+  const r = out.result;
+  const cand = [
+    out.response,
+    typeof r === 'string' ? r : (r && r.response),
+    out.choices && out.choices[0] && out.choices[0].message && out.choices[0].message.content,
+    r && r.choices && r.choices[0] && r.choices[0].message && r.choices[0].message.content,
+    out.output_text
+  ];
+  for (const c of cand) if (typeof c === 'string' && c.trim()) return c;
+  return '';
 }
 
 // ---- قايمة الموديلات المتحققة: بتتكتب على KV بعد أي رد ناجح أو self-check ----
