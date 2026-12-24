@@ -52,7 +52,6 @@ export const PROVIDERS = {
     models: [
       'nvidia/nemotron-3.5-super-vl:free',
       'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free',
-      'recursive/flint-v1.1:free',
       'liquid/lfm-3-1.7b:free'
     ]
   },
@@ -84,8 +83,7 @@ export const PROVIDERS = {
     env: 'NVIDIA_API_KEY',
     models: [
       'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning',
-      'nvidia/nemotron-3.5-super-vl-120b-a12b',
-      'qwen/qwen4-35b-a3b'
+      'nvidia/nemotron-3.5-super-vl-120b-a12b'
     ]
   },
   // Gemini آخر خيار: بطيء (قياس ١٩.٩ ثانية على طلب صغير)، فمش في أي سلسلة بدائل.
@@ -252,8 +250,6 @@ export const SPEED_MS = {
   'nvidia/nvidia/nemotron-3.5-super-vl-120b-a12b': 3381,
   'cf/@cf/meta/llama-4-scout-17b-16e-instruct': 4114,
   'gemini/gemini-helium': 4460,
-  'openrouter/recursive/flint-v1.1:free': 8475,
-  'nvidia/qwen/qwen4-35b-a3b': 22405
 };
 
 export function allowedModels() {
