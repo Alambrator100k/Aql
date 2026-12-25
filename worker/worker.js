@@ -93,7 +93,9 @@ export const PROVIDERS = {
     // gemini-2.5-flash اتشال: المزود رد 404 «no longer available to new users».
     // جيل Gemini 4 (١٩ ديسمبر ٢٠٢٦): helium ردّ رد حقيقي على الحصة المجانية، والباقي لأ:
     // hydrogen = 503 «high demand» وعلّق بعدها، carbon وneon = 429 «quota exceeded» على الخطة المجانية.
-    models: ['gemini-3.5-flash-lite', 'gemini-helium']
+    // helium اتشال ٢٥ ديسمبر: 503 في طلب، و50.2 و6.0 و3.0 ثانية في التلاتة اللي بعده —
+    // يعني أغلب الطلبات كانت هتتقطع عند سقف الـ25 ثانية وتتحول لموديل تاني من غير علم المستخدم.
+    models: ['gemini-3.5-flash-lite']
   }
 };
 
@@ -249,7 +251,6 @@ export const SPEED_MS = {
   'cf/@cf/ibm-granite/granite-4.0-h-micro': 2846,
   'nvidia/nvidia/nemotron-3.5-super-vl-120b-a12b': 3381,
   'cf/@cf/meta/llama-4-scout-17b-16e-instruct': 4114,
-  'gemini/gemini-helium': 4460,
 };
 
 export function allowedModels() {
