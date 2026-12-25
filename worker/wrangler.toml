@@ -24,7 +24,7 @@ FLUSH_EVERY = "20"
 FLUSH_MS = "60000"
 PROOF_DIFFICULTY = "4"
 PER_KEY_DAILY = "150"
-GLOBAL_DAILY = "800"
+GLOBAL_DAILY = "950"
 PER_IP_MINUTE = "20"
 # أدوات الصوت والتمثيلات: سقف يومي على البروكسي كله
 TTS_DAILY = "60"
